@@ -1,11 +1,11 @@
 {
   "name": "bbc",
   "title": "BBC Micro programs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "kind": "confined",
   "program": "/usr/bin/beeb",
   "launch": ["/usr/bin/beeb", "-boot"],
-  "recognise": [],
+  "recognise": [{ "extensions": ["ssd", "dsd"] }],
   "reach": {
     "interfaces": ["ossys:kernel/process", "ossys:desktop/wimp", "ossys:audio/output", "ossys:system/personalities"],
     "files": { "/home": "rw", "/home/!Boot/Choices/emulators/BBC": "rw", "/home/!Boot/Resources/emulators/BBC": "ro", "/tmp": "rw", "/apps": "ro", "/host/dropped": "ro" },
@@ -18,7 +18,8 @@
   "desktop": {
     "label": "BBC Micro",
     "start": "/apps/Utilities/!BBCMicro/!Boot",
-    "sprites": "bbc_"
+    "sprites": "bbc_",
+    "extensions": ["ssd", "dsd"]
   },
-  "note": "A BBC Micro Model B in a window, with the user's own ROMs from /home/!Boot/Resources/emulators/BBC/ROMs (known by their contents, whatever their names). Disc and tape images are to come."
+  "note": "A BBC Micro Model B in a window, with the user's own ROMs from /home/!Boot/Resources/emulators/BBC/ROMs (known by their contents, whatever their names). A disc image (.ssd, .dsd) opened starts a machine with it in drive 0 and boots it as Shift-Break does; changes are written back to the image."
 }

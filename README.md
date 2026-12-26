@@ -10,17 +10,18 @@ character rounding.
 Optional: an image built without it simply has no BBC Micro. It builds on the
 base and names nothing of it but the C bindings (`packages/c`).
 
-## What is built (26 Dec 2026)
+## What is built (27 Dec 2026)
 
 The plan has eleven stages for the Model B. Built: stage 1 (the 6502, the
-scheduler, the assembler, the component) and stage 2 (the machine to its first
-BASIC prompt from the user's ROMs: memory map, paged ROMs, VIAs, keyboard,
-CRTC and ULA in modes 0 to 6, mode 7, the window, the ROM search and the
-ROMs-needed page, the manifest, `!BBCMicro`). Not yet: discs (the 8271 and
-DFS, `.ssd`/`.dsd`, the recognition rules, write-back), sound, the menu,
-Configure ▸ BBC Micro, joysticks, printing, save states and the resume after
-Suspend, tapes, the image as a folder, the Master 128 and the Tube. The
-manifest recognises no files until discs are read.
+scheduler, the assembler, the component), stage 2 (the machine to BASIC's
+prompt from the user's ROMs: memory map, paged ROMs, VIAs, keyboard, CRTC and
+ULA in modes 0 to 6, mode 7, the window, the ROM search and the ROMs-needed
+page, the manifest, `!BBCMicro`), tried on Acorn's MOS 1.20, and stage 3
+(discs: the 8271 by NMI, Acorn's DFS, `.ssd` and `.dsd` images, recognised by
+the Filer and booted as Shift-Break boots them, written back). Not yet: sound,
+the menu, drops into a running machine, zips, Configure ▸ BBC Micro, joysticks,
+printing, save states and the resume after Suspend, tapes, the image as a
+folder, the Master 128 and the Tube.
 
 ## ROMs
 
@@ -29,17 +30,35 @@ this component or in any image built with it. The user puts their own ROMs in
 `/home/!Boot/Resources/emulators/BBC/ROMs` (the constant `ROMS_DEFAULT_DIR` in
 `ports/beeb/src/roms.c`), or a folder named by `beeb -roms <dir>` or
 `BBC_ROMS`. Any file names will do: each file is known by the SHA-1 of its
-contents, from a table whose hashes are those of MAME's BBC drivers. Wanted:
-OS 1.20 and BASIC II, and an Acorn DFS for the 8271 (0.90, 0.98, DNFS 1.00 or
-1.20) to read discs once discs are read. Watford's and Opus's DFSs, the 1770
-DFSs and the Master's MOS 3.20 are known and named as not supported yet. Any
-other 8K or 16K file with a sideways ROM's header is put in a slot under its
-own name. BASIC goes in slot 15, the DFS in 14, the others from 13 down.
+contents, from a table whose hashes are those of MAME's BBC drivers and a few
+known by their own headers. Wanted: OS 1.20 and BASIC II, and an Acorn DFS for
+the 8271 (DNFS 1.20 or 1.00, DFS 0.98, 0.90 or 0.9H) to read discs. The
+machine is fitted with one disc filing system, the newest Acorn one found
+(CUC DOS 1.00, a third-party DFS for the same 8271, if there is no Acorn one);
+the others are left out. Watford's and Opus's DFSs, the 1770 DFSs and the
+Master's MOS 3.20 are known and named as not supported yet. Any other 8K or
+16K file with a sideways ROM's header is put in a slot under its own name.
+BASIC goes in slot 15, the DFS in 14, the others from 13 down. `beeb -list`
+says what the folder holds and what each file is used for.
 
 Without a MOS the window shows a teletext page saying what is wanted and
 where; from a shell with no desktop `beeb` prints the same and ends with
 status 1. `!BBCMicro`'s `!Run` makes the folder first: `beeb`, being confined,
 may only read it.
+
+## Discs
+
+A `.ssd` or `.dsd` image opened from the Filer (or `beeb -boot <image>`)
+starts a machine with it in drive 0 (a `.dsd`'s second side is drive 2;
+`-drive1 <image>` fills drive 1) and boots it as Shift-Break does. What a
+program writes goes back to the image: two seconds after the last write, and
+at the end, a new file is written beside it and renamed over it. An image
+that cannot be written (in `/apps`, or a folder that is read-only) keeps its
+changes apart in `/home/!Boot/Choices/emulators/BBC/Discs`, and they are read
+again whenever the same image is opened. The policy is one constant,
+`DISC_WRITES` in `ports/beeb/src/disc.c`. `-wp` puts discs in
+write-protected. `ports/beeb/tools/dfsimg.ts` makes disc images (a DFS
+catalogue and files) and reads their catalogues.
 
 ## Keys
 
@@ -60,8 +79,10 @@ manifest's `reach` gives it the Wimp, the Audio module and its process, no
 network, `/home` read-write (its `!Boot` read-only, as every confined
 program's), `/home/!Boot/Resources/emulators/BBC` read-only and
 `/home/!Boot/Choices/emulators/BBC` read-write, `/tmp`, `/apps` and
-`/host/dropped`. Its `desktop` gives the label "BBC Micro" (its windows are
-marked so) and the start `/apps/Utilities/!BBCMicro/!Boot` (its sprite).
+`/host/dropped`. It recognises `.ssd` and `.dsd` files, started as
+`beeb -boot <image>`. Its `desktop` gives the label "BBC Micro" (its windows
+are marked so), the start `/apps/Utilities/!BBCMicro/!Boot` (its sprites) and
+the extensions drawn with its own sprites (`bbc_file_ssd`, `bbc_file_dsd`).
 
 ## Tests
 
@@ -70,11 +91,17 @@ against SingleStepTests' NMOS cases (MIT; a sample of 100 for each opcode,
 every bus cycle compared) and Klaus Dormann's functional test (GPL-3.0; run,
 never copied), both fetched into `.cache/bbc/cputests` by
 `node ports/beeb/tools/cputests.ts` and skipped until then; the assembler; the
-test ROM (`ports/beeb/roms/testrom.s`, ours), which sets modes 0 to 7 and
-reports through a debug port only `beeb -test` has, its frames compared by
-their hashes; the ROMs-needed page; the manifest. `BBC_TEST_ROMS=<dir>` (a
-directory outside the tree holding the user's own OS 1.20 and BASIC II) adds a
-boot to BASIC and `PRINT 2+2`. `tests/bbc.spec.ts` opens `!BBCMicro` on the
-desktop and checks its page.
+test ROM (`ports/beeb/roms/testrom.s`, ours), which sets modes 0 to 7, reads
+the keyboard, counts both VIAs' timer interrupts and drives the 8271 by NMI on
+a disc the test makes, reporting through a debug port only `beeb -test` has,
+its frames compared by their hashes; the ROMs-needed page; the manifest.
+`beeb -script <file>` drives the machine for the tests (`src/script.c`).
+`BBC_TEST_ROMS=<dir>` (a directory outside the tree holding the user's own
+ROMs) adds MOS 1.20's boot, keyboard, clocks and VIAs, a BASIC program's
+picture by its hash, and, with each DFS found there, a disc booted, listed,
+saved to and written back. `tests/bbc.spec.ts` opens `!BBCMicro` on the
+desktop and checks its page; with `BBC_TEST_ROMS`, it uploads the ROMs,
+types at the prompt, checks the machine's pace, and boots a disc by a
+double-click.
 
 Licence: BSD-3-Clause. NOTICE says what in it comes from others' work.

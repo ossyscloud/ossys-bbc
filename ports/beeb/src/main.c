@@ -1,11 +1,13 @@
 /* beeb: a BBC Micro Model B in a window, with the user's own ROMs.
  *
- *   beeb [-noboot|-boot] [-roms <dir>] [image]
+ *   beeb [-noboot|-boot] [-roms <dir>] [-wp] [-drive1 <image>] [image]
  *
  * The ROMs are looked for in the folder -roms names, else BBC_ROMS, else ROMS_DEFAULT_DIR (roms.c), and known by their
  * contents. Without a MOS the window shows a teletext page saying what is wanted and where to put it; from a shell
  * with no desktop beeb prints the same and ends with status 1. The machine runs at 50 frames a second, paced by the
- * clock; it ends when its window is closed.
+ * clock; it ends when its window is closed. An image (.ssd or .dsd) goes in drive 0 (a .dsd's second side is drive 2),
+ * and -drive1 puts one in drive 1; with -boot (the default when an image is given) the machine starts with Shift held,
+ * as Shift-Break, so the DFS boots the disc by its catalogue's option; -wp puts the images in write-protected.
  *
  * For the tests (built natively, with no window, or in OSSys):
  *   -mos <file>       a 16K MOS of the test's own in place of the user's ROMs (nothing else is loaded)
@@ -17,8 +19,11 @@
  *   -shot <prefix>    write each frame whose hash is printed as <prefix>-<n>.png; and, with no MOS, the ROMs page
  *   -type <text>      type text at the keyboard from 3 seconds in ("\r" or a newline is Return), each key held 60 ms
  *   -screen           at the end, print the text of a mode 7 screen
+ *   -script <file>    do what the file says, frame by frame (script.c)
+ *   -apart <dir>      keep the changes to discs that cannot be written in dir, not the usual place (disc.c)
  *   --cputest <file>, --dormann <file>   the 6502 test suites (cputest.c)
  *   --sha1 <file>     the SHA-1 of a file, as the ROM table uses
+ *   -list             say what the ROMs folder holds and what the machine would be fitted with, then end
  * Copyright (c) 2026, the OSSys authors. BSD-3-Clause. */
 #include "beeb.h"
 #include <stdio.h>
@@ -35,7 +40,7 @@ static int64_t now_ms(void) {
 }
 
 static void usage(void) {
-  fprintf(stderr, "usage: beeb [-noboot|-boot] [-roms <dir>] [image]\n");
+  fprintf(stderr, "usage: beeb [-noboot|-boot] [-roms <dir>] [-wp] [-drive1 <image>] [image], or beeb -list [-roms <dir>]\n");
 }
 
 /* ---- the page shown when the ROMs are not there ---- */
@@ -106,7 +111,7 @@ static void roms_report(const rom_set *s, FILE *to) {
 /* ---- the window's loop ---- */
 
 /* The text of a mode 7 screen: 25 lines of 40 from the CRTC's start address, control codes as spaces. */
-static void print_screen(machine *m) {
+void print_screen(machine *m) {
   uint16_t ma = (uint16_t)((m->vid.reg[12] << 8) | m->vid.reg[13]);
   for (int row = 0; row < 25; row++) {
     char line[41];
@@ -136,8 +141,8 @@ static void handle(machine *m, const win_event *e, int nev, int keymode, int *cl
 }
 
 int main(int argc, char **argv) {
-  const char *roms_arg = NULL, *mos = NULL, *shot = NULL, *image = NULL, *type = NULL;
-  int screen = 0;
+  const char *roms_arg = NULL, *mos = NULL, *shot = NULL, *image = NULL, *type = NULL, *script = NULL, *image1 = NULL;
+  int screen = 0, boot = -1, protect = 0, list = 0;
   const char *rom_arg[16] = { 0 };
   int test = 0, hold[8], nhold = 0;
   long frames = -1;
@@ -169,7 +174,13 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "-shot") && next) { shot = next; i++; }
     else if (!strcmp(a, "-type") && next) { type = next; i++; }
     else if (!strcmp(a, "-screen")) screen = 1;
-    else if (!strcmp(a, "-boot") || !strcmp(a, "-noboot")) {}
+    else if (!strcmp(a, "-script") && next) { script = next; i++; }
+    else if (!strcmp(a, "-boot")) boot = 1;
+    else if (!strcmp(a, "-noboot")) boot = 0;
+    else if (!strcmp(a, "-wp")) protect = 1;
+    else if (!strcmp(a, "-list")) list = 1;
+    else if (!strcmp(a, "-drive1") && next) { image1 = next; i++; }
+    else if (!strcmp(a, "-apart") && next) { discs_apart_dir = next; i++; }
     else if (a[0] == '-') { usage(); return 2; }
     else image = a;
   }
@@ -188,6 +199,7 @@ int main(int argc, char **argv) {
     if (!have_mos) { fprintf(stderr, "beeb: %s: not a 16K MOS\n", mos); return 2; }
   } else {
     roms_scan(&set, roms_dir(roms_arg));
+    if (list) { roms_list(&set, stdout); return 0; }
     have_mos = set.mos >= 0 && !roms_load(m, &set);
   }
   for (int slot = 0; slot < 16; slot++) {
@@ -222,11 +234,19 @@ int main(int argc, char **argv) {
       if (closed || !win_is_open()) return 0;
     }
   }
-  if (image) fprintf(stderr, "beeb: %s: discs are not read yet; starting at BASIC's prompt\n", image);
-  if (!windowed && frames < 0 && !test) { fprintf(stderr, "beeb: there is no desktop to show the machine on\n"); return 1; }
+  if (image && disc_insert(0, image, protect)) image = NULL;
+  if (image1) disc_insert(1, image1, protect);
+  if ((image || image1) && !mos && set.dfs < 0)
+    fprintf(stderr, "beeb: no disc filing system ROM, so the disc cannot be read: add Acorn's DFS (DNFS 1.20 or DFS 0.90) to %s\n", set.dir);
+  atexit(discs_flush_all);
+  if (boot < 0) boot = image != NULL;
+  if (script && script_load(script)) { perror(script); return 2; }
+  if (!windowed && frames < 0 && !test && !script) { fprintf(stderr, "beeb: there is no desktop to show the machine on\n"); return 1; }
 
   machine_power_on(m);
   for (int i = 0; i < nhold; i++) machine_key(m, hold[i], 1);
+  /* Shift-Break: Shift held from the start until the MOS has looked (0.6 seconds), as a person holds it. */
+  if (boot) machine_key(m, 0x00, 1);
   int64_t deadline = now_ms();
   size_t typed = 0;
   for (long f = 0; frames < 0 || f < frames; f++) {
@@ -236,8 +256,11 @@ int main(int argc, char **argv) {
       keys_type(m, key[0], 1);
       typed++;
     } else if (type && f >= 150 && (f - 150) % 6 == 3) keys_type(m, 0, 0);
+    if (script && script_frame(m, f)) break;
+    if (boot && f == 30) machine_key(m, 0x00, 0);
     machine_run(m, m->now + CYCLES_PER_FRAME);
     keys_tick(m);
+    discs_tick(m->now);
     if (m->test_exit >= 0) { fflush(stdout); return m->test_exit; }
     if (!windowed) continue;
     win_present(m->fb);

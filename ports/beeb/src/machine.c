@@ -19,6 +19,7 @@ void machine_due(machine *m) {
   if (m->uservia.due < d) d = m->uservia.due;
   if (m->vid.due < d) d = m->vid.due;
   if (m->adc_due < d) d = m->adc_due;
+  if (m->fdc.due < d) d = m->fdc.due;
   m->due = d;
 }
 
@@ -27,6 +28,7 @@ static void events(machine *m) {
   if (m->vid.due <= now) video_catchup(&m->vid, now);
   if (m->sysvia.due <= now) via_event(&m->sysvia, now >> 1);
   if (m->uservia.due <= now) via_event(&m->uservia, now >> 1);
+  if (m->fdc.due <= now) fdc_event(&m->fdc, now);
   if (m->adc_due <= now) {
     /* The conversion is done: the status says so, and end of conversion (CB1 of the system VIA) falls. */
     int ch = m->adc_status & 3;
@@ -102,7 +104,8 @@ void machine_vsync(machine *m, int active) {
     m->want_hash = 0;
     printf("frame %016llx\n", (unsigned long long)frame_hash(m->fb));
     fflush(stdout);
-    if (m->shot) {
+    if (m->shot_once[0]) { png_write(m->shot_once, m->fb, BEEB_W, BEEB_H); m->shot_once[0] = 0; }
+    else if (m->shot) {
       char path[600];
       snprintf(path, sizeof path, "%s-%d.png", m->shot, m->shots++);
       png_write(path, m->fb, BEEB_W, BEEB_H);
@@ -138,6 +141,7 @@ static uint8_t io_read(machine *m, uint16_t a) {
   case 0x20: return 0xfe;                            /* the video ULA and ROMSEL are written only */
   case 0x40: return via_read(&m->sysvia, lo & 15, t);
   case 0x60: return via_read(&m->uservia, lo & 15, t);
+  case 0x80: return fdc_read(&m->fdc, lo & 7);      /* the 8271, its eight addresses repeated to &FE9F */
   case 0xc0:
     switch (lo & 3) {
     case 0: return m->adc_status | (m->adc_due != NEVER ? 0xc0 : 0x40);
@@ -172,6 +176,7 @@ static void io_write(machine *m, uint16_t a, uint8_t v) {
     return;
   case 0x40: via_write(&m->sysvia, lo & 15, v, t); return;
   case 0x60: via_write(&m->uservia, lo & 15, v, t); return;
+  case 0x80: fdc_write(&m->fdc, lo & 7, v); return;
   case 0xc0:
     if ((lo & 3) == 0) {
       /* Start a conversion: 4 ms for 8 bits, 10 ms for 10. End of conversion goes high until it is done. */
@@ -209,6 +214,7 @@ void machine_init(machine *m) {
   m->sysvia.m = m; m->sysvia.which = 0;
   m->uservia.m = m; m->uservia.which = 1;
   m->vid.m = m; m->vid.fb = m->fb;
+  m->fdc.m = m; m->fdc.due = NEVER;
   m->test_exit = -1;
   for (int i = 0; i < 4; i++) m->adc_value[i] = 0x8000;
   m->adc_due = NEVER;
@@ -222,8 +228,12 @@ void machine_power_on(machine *m) {
   m->now = 0;
   m->romsel = 0; m->latch = 0; m->sysa_out = 0; m->key_irq_line = 0;
   via_reset(&m->sysvia); via_reset(&m->uservia);
+  /* The VIAs' input lines start at the levels the machine drives them to, so that the first change is an edge: the
+   * keyboard's interrupt (CA2) is low with no key held (it was left high once, and the first key typed was lost). */
+  m->sysvia.ca2 = 0;
   video_reset(&m->vid);
   m->adc_status = 0x40; m->adc_due = NEVER;
+  fdc_reset(&m->fdc);
   machine_page_roms(m);
   machine_due(m);
   m->cpu = (cpu6502){ .s = 0xfd, .p = FLAG_I | FLAG_U, .variant = CPU_NMOS, .reset = 1 };

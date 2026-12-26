@@ -70,7 +70,43 @@ int keys_break(const char *code, const char *key, uint32_t mods) {
   return !strcmp(code, "Pause") || ((mods & 4) && !strcmp(code, "KeyB"));
 }
 
+/* (A keystroke is held for at least 40 ms of the machine's time, two scans of the MOS's keyboard routine.) */
+#define HOLD_CYCLES 80000
+
+/* Typing faster than the machine can take it (a burst of events in one slice, as a busy computer or a paste gives):
+ * while a keystroke already let go is still being held out, later presses and releases wait in order, so that the
+ * MOS sees one keystroke after another rather than several keys down at once, which its two-key rollover ignores. Keys
+ * held down together on purpose (none of them let go) are not delayed. */
+#define WAIT_MAX 512
+static struct { char code[24]; char key[8]; uint32_t mods; int mode; int down; } waiting[WAIT_MAX];
+static int nwaiting;
+static uint64_t let_go_at;                  /* when a waiting keystroke last let a key go: the MOS must see it up */
+static int holding_out(machine *m) {
+  for (int i = 0; i < nheld; i++) if (held[i].releasing) return 1;
+  return nwaiting && now_of(m) - let_go_at < HOLD_CYCLES / 2;
+}
+static int wait_turn(machine *m, const char *code, const char *key, uint32_t mods, int mode, int down) {
+  if (!nwaiting && !holding_out(m)) return 0;
+  if (nwaiting == WAIT_MAX) return 1;                                   /* (dropped: far ahead of the machine) */
+  snprintf(waiting[nwaiting].code, sizeof waiting[0].code, "%s", code);
+  snprintf(waiting[nwaiting].key, sizeof waiting[0].key, "%s", key ? key : "");
+  waiting[nwaiting].mods = mods; waiting[nwaiting].mode = mode; waiting[nwaiting].down = down;
+  nwaiting++;
+  return 1;
+}
+
+static void key_down(machine *m, const char *code, const char *key, uint32_t mods, int mode);
+static void key_up(machine *m, const char *code);
+
 void keys_down(machine *m, const char *code, const char *key, uint32_t mods, int mode) {
+  if (!wait_turn(m, code, key, mods, mode, 1)) key_down(m, code, key, mods, mode);
+}
+
+void keys_up(machine *m, const char *code) {
+  if (!wait_turn(m, code, 0, 0, 0, 0)) key_up(m, code);
+}
+
+static void key_down(machine *m, const char *code, const char *key, uint32_t mods, int mode) {
   for (int i = 0; i < nheld; i++) if (!strcmp(held[i].code, code) && !held[i].releasing) return;   /* (repeats) */
   if (!strcmp(code, "ShiftLeft") || !strcmp(code, "ShiftRight")) { phys_shift = 1; shift_update(m); return; }
   if ((mods & 4) && strcmp(code, "CapsLock")) return;        /* Alt combinations are the front end's */
@@ -96,10 +132,8 @@ static void drop(machine *m, int i) {
   shift_update(m);
 }
 
-/* (A keystroke is held for at least 40 ms of the machine's time, two scans of the MOS's keyboard routine.) */
-#define HOLD_CYCLES 80000
 
-void keys_up(machine *m, const char *code) {
+static void key_up(machine *m, const char *code) {
   if (!strcmp(code, "ShiftLeft") || !strcmp(code, "ShiftRight")) { phys_shift = 0; shift_update(m); return; }
   for (int i = 0; i < nheld; i++) {
     if (strcmp(held[i].code, code) || held[i].releasing) continue;
@@ -111,10 +145,19 @@ void keys_up(machine *m, const char *code) {
 
 void keys_tick(machine *m) {
   for (int i = 0; i < nheld; i++)
-    if (held[i].releasing && now_of(m) - held[i].at >= HOLD_CYCLES) { drop(m, i); i--; }
+    if (held[i].releasing && now_of(m) - held[i].at >= HOLD_CYCLES) { drop(m, i); i--; let_go_at = now_of(m); }
+  int n = 0;
+  while (n < nwaiting && !holding_out(m)) {
+    if (waiting[n].down) key_down(m, waiting[n].code, waiting[n].key, waiting[n].mods, waiting[n].mode);
+    else key_up(m, waiting[n].code);
+    n++;
+  }
+  memmove(waiting, waiting + n, sizeof waiting[0] * (size_t)(nwaiting - n));
+  nwaiting -= n;
 }
 
 void keys_release_all(machine *m) {
+  nwaiting = 0;
   while (nheld) drop(m, nheld - 1);
   phys_shift = 0; shift_update(m);
 }

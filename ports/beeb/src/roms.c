@@ -16,30 +16,41 @@
 /* Where the user's ROMs are looked for unless something names another folder: the owner's decision 3. */
 const char *const ROMS_DEFAULT_DIR = "/home/!Boot/Resources/emulators/BBC/ROMs";
 
-static const struct { const char *sha1; int kind; int supported; const char *name; } TABLE[] = {
+/* The table. `rank` orders the filing systems for the 8271: the machine is fitted with one, the highest ranked found
+ * (Acorn's newest), and the others found are listed and left out, as a real machine has one disc filing system ROM.
+ * That rule is here and in roms_scan() alone. */
+static const struct { const char *sha1; int kind; int supported; const char *name; int rank; } TABLE[] = {
   /* src/mame/acorn/bbcb.cpp, line 781 */
-  { "0d9bcaf6a393c9ce2359ed700ddb53c232c2c45d", ROMK_MOS12, 1, "OS 1.20" },
+  { "0d9bcaf6a393c9ce2359ed700ddb53c232c2c45d", ROMK_MOS12, 1, "OS 1.20", 0 },
   /* src/mame/acorn/bbcb.cpp, line 848 */
-  { "4a7393f3a45ea309f744441c16723e2ef447a281", ROMK_BASIC2, 1, "BASIC II" },
+  { "4a7393f3a45ea309f744441c16723e2ef447a281", ROMK_BASIC2, 1, "BASIC II", 0 },
   /* src/devices/bus/bbc/fdc/acorn.cpp, lines 57, 60, 63 and 65: Acorn's DFSs for the 8271 */
-  { "5cc0f14b8f46855c70eaa653cca4ad079b458732", ROMK_DFS, 1, "DFS 0.90" },
-  { "6df3552d5426f3a4625b9a0c7829bdba03f05e84", ROMK_DFS, 1, "DFS 0.98" },
-  { "161f585dc45665ea77433c84afd2f95049f7f5a0", ROMK_DFS, 1, "DNFS 1.00" },
-  { "7e3c536baeae84d6498a14e8405319e01ee78232", ROMK_DFS, 1, "DNFS 1.20" },
+  { "5cc0f14b8f46855c70eaa653cca4ad079b458732", ROMK_DFS, 1, "DFS 0.90", 20 },
+  { "6df3552d5426f3a4625b9a0c7829bdba03f05e84", ROMK_DFS, 1, "DFS 0.98", 30 },
+  { "161f585dc45665ea77433c84afd2f95049f7f5a0", ROMK_DFS, 1, "DNFS 1.00", 40 },
+  { "7e3c536baeae84d6498a14e8405319e01ee78232", ROMK_DFS, 1, "DNFS 1.20", 50 },
+  /* Not in MAME's table, each known by its own header and strings, its hash the owner's copy's (27 Dec 2026):
+   * DNFS 1.20 with NFS 3.60 (title "DFS,NET"; "DFS 1.20" and "NFS 3.60" within), another build of the DNFS above;
+   * Acorn's DFS 0.9H, an 8K build of 0.90's line ("DFS", "0.9H"). Both drive the 8271 at &FE80 to &FE84. */
+  { "5c1fc9363b23d5e798477ee0017045c3417c71a1", ROMK_DFS, 1, "DNFS 1.20 (NFS 3.60)", 50 },
+  { "a5548f339e31382898ff4fa74e2a806f18bac5b9", ROMK_DFS, 1, "DFS 0.9H", 20 },
+  /* Not Acorn's: CUC DOS 1.00 (title "DOS", 8K), a disc filing system for the same 8271 at the same addresses,
+   * fitted only when no Acorn DFS is there. */
+  { "ca3c1f9e89799459b6fd5197304129441443ca54", ROMK_DFS, 1, "CUC DOS 1.00", 10 },
   /* acorn.cpp, lines 68 to 76: Watford's DFSs, which need their own disc interface */
-  { "01455e8762fe21a5fbb0c383793bcc6e9c34904c", ROMK_OTHER_DFS, 0, "Watford DFS 1.30" },
-  { "4f3984ebb35709b39369cb516440dd0589920337", ROMK_OTHER_DFS, 0, "Watford DFS 1.41" },
-  { "0caee270eddd8feb3fa75f721775e9b80f853358", ROMK_OTHER_DFS, 0, "Watford DFS 1.42" },
-  { "69bc258880b8e163ff85a293a25e5f00931d030b", ROMK_OTHER_DFS, 0, "Watford DFS 1.43" },
-  { "387d2468c6e1360f5b531784ce95d5f71a50c2b5", ROMK_OTHER_DFS, 0, "Watford DFS 1.44" },
+  { "01455e8762fe21a5fbb0c383793bcc6e9c34904c", ROMK_OTHER_DFS, 0, "Watford DFS 1.30", 0 },
+  { "4f3984ebb35709b39369cb516440dd0589920337", ROMK_OTHER_DFS, 0, "Watford DFS 1.41", 0 },
+  { "0caee270eddd8feb3fa75f721775e9b80f853358", ROMK_OTHER_DFS, 0, "Watford DFS 1.42", 0 },
+  { "69bc258880b8e163ff85a293a25e5f00931d030b", ROMK_OTHER_DFS, 0, "Watford DFS 1.43", 0 },
+  { "387d2468c6e1360f5b531784ce95d5f71a50c2b5", ROMK_OTHER_DFS, 0, "Watford DFS 1.44", 0 },
   /* acorn.cpp, lines 84 to 92: Acorn's DFSs for the 1770 */
-  { "112a315e1598cb4db2abcfe9d89fcd97444b276d", ROMK_OTHER_DFS, 0, "Acorn 1770 DFS 2.10" },
-  { "d72f11af35756ac648095ba1992211cf6741dd80", ROMK_OTHER_DFS, 0, "Acorn 1770 DFS 2.20" },
-  { "0d7ed0b0b3852cb61970ada1993244f2896896aa", ROMK_OTHER_DFS, 0, "Acorn 1770 DFS 2.23" },
-  { "f11271748e6303c60182955e5fa478624b616fcf", ROMK_OTHER_DFS, 0, "Acorn 1770 DFS 2.25" },
-  { "cf2ebc422a8d24ec6f1a0320520c38a0e704109a", ROMK_OTHER_DFS, 0, "Acorn 1770 DFS 2.26" },
+  { "112a315e1598cb4db2abcfe9d89fcd97444b276d", ROMK_OTHER_DFS, 0, "Acorn 1770 DFS 2.10", 0 },
+  { "d72f11af35756ac648095ba1992211cf6741dd80", ROMK_OTHER_DFS, 0, "Acorn 1770 DFS 2.20", 0 },
+  { "0d7ed0b0b3852cb61970ada1993244f2896896aa", ROMK_OTHER_DFS, 0, "Acorn 1770 DFS 2.23", 0 },
+  { "f11271748e6303c60182955e5fa478624b616fcf", ROMK_OTHER_DFS, 0, "Acorn 1770 DFS 2.25", 0 },
+  { "cf2ebc422a8d24ec6f1a0320520c38a0e704109a", ROMK_OTHER_DFS, 0, "Acorn 1770 DFS 2.26", 0 },
   /* src/mame/acorn/bbcm.cpp, line 1095 */
-  { "eacacbec3892dc4809ad5800e6c8299ff9eb528f", ROMK_MOS320, 0, "Master MOS 3.20" },
+  { "eacacbec3892dc4809ad5800e6c8299ff9eb528f", ROMK_MOS320, 0, "Master MOS 3.20", 0 },
 };
 
 /* ---- SHA-1 (FIPS 180-4) ---- */
@@ -125,7 +136,7 @@ int roms_scan(rom_set *s, const char *dir) {
     f->kind = ROMK_UNKNOWN;
     for (size_t i = 0; i < sizeof TABLE / sizeof TABLE[0]; i++) {
       if (strcmp(TABLE[i].sha1, h) && strcmp(TABLE[i].sha1, h8)) continue;
-      f->kind = TABLE[i].kind; f->supported = TABLE[i].supported;
+      f->kind = TABLE[i].kind; f->supported = TABLE[i].supported; f->rank = TABLE[i].rank;
       snprintf(f->name, sizeof f->name, "%s", TABLE[i].name);
       break;
     }
@@ -144,28 +155,47 @@ int roms_scan(rom_set *s, const char *dir) {
   for (int i = 0; i < s->n; i++) {
     if (s->f[i].kind == ROMK_MOS12 && s->mos < 0) s->mos = i;
     if (s->f[i].kind == ROMK_BASIC2 && s->basic < 0) s->basic = i;
-    /* Of the DFSs, the newest (DNFS 1.20 before 1.00, 0.98, 0.90). */
-    if (s->f[i].kind == ROMK_DFS && (s->dfs < 0 || strcmp(s->f[i].name, s->f[s->dfs].name) > 0)) s->dfs = i;
+    /* Of the filing systems for the 8271, the one ranked highest (the first by name of equals). */
+    if (s->f[i].kind == ROMK_DFS && (s->dfs < 0 || s->f[i].rank > s->f[s->dfs].rank)) s->dfs = i;
+  }
+  /* The slots: BASIC in 15, the disc filing system in 14, other sideways ROMs from 13 down; the rest none (-1). */
+  int slot = 13;
+  for (int i = 0; i < s->n; i++) {
+    rom_found *f = &s->f[i];
+    if (i == s->basic) f->slot = 15;
+    else if (i == s->dfs) f->slot = 14;
+    else if ((f->kind == ROMK_UNKNOWN || f->kind == ROMK_LANGUAGE) && f->supported && slot >= 0) f->slot = slot--;
+    else f->slot = -1;
   }
   return 0;
 }
 
-/* Puts what was found into the machine: the MOS, BASIC in slot 15, the DFS in 14, other sideways ROMs from 13 down. */
+/* What was found and what is done with each (beeb -list). */
+void roms_list(const rom_set *s, FILE *to) {
+  fprintf(to, "%s:\n", s->dir);
+  for (int i = 0; i < s->n; i++) {
+    const rom_found *f = &s->f[i];
+    const char *leaf = strrchr(f->path, '/');
+    leaf = leaf ? leaf + 1 : f->path;
+    fprintf(to, "  %s: %s", leaf, f->kind == ROMK_UNKNOWN || f->kind == ROMK_LANGUAGE ? "a sideways ROM" : f->name);
+    if (i == s->mos) fprintf(to, ", the MOS\n");
+    else if (f->slot >= 0) fprintf(to, ", slot %d\n", f->slot);
+    else if (!f->supported) fprintf(to, ", not supported yet\n");
+    else if (f->kind == ROMK_DFS) fprintf(to, ", left out (the machine has one disc filing system: %s)\n", s->f[s->dfs].name);
+    else fprintf(to, ", left out (another is used)\n");
+  }
+}
+
+/* Puts what was found into the machine: the MOS, and the sideways ROMs in the slots roms_scan chose. */
 int roms_load(machine *m, const rom_set *s) {
   size_t n;
   if (s->mos < 0 || load_file(s->f[s->mos].path, m->mos, sizeof m->mos, &n) || n != 0x4000) return -1;
   memset(m->rom_kind, 0, sizeof m->rom_kind);
-  int slot = 13;
   for (int i = 0; i < s->n; i++) {
     const rom_found *f = &s->f[i];
-    int at;
-    if (i == s->basic) at = 15;
-    else if (i == s->dfs) at = 14;
-    else if ((f->kind == ROMK_UNKNOWN || f->kind == ROMK_LANGUAGE) && f->supported && slot >= 0) at = slot--;
-    else continue;
-    if (load_file(f->path, m->roms[at], 0x4000, &n)) continue;
-    if (n == 0x2000) memcpy(m->roms[at] + 0x2000, m->roms[at], 0x2000);
-    m->rom_kind[at] = ROM_ROM;
+    if (f->slot < 0 || load_file(f->path, m->roms[f->slot], 0x4000, &n)) continue;
+    if (n == 0x2000) memcpy(m->roms[f->slot] + 0x2000, m->roms[f->slot], 0x2000);
+    m->rom_kind[f->slot] = ROM_ROM;
   }
   machine_page_roms(m);
   return 0;

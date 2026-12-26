@@ -8,8 +8,10 @@
  * reaches the system VIA's CA1 on time.
  *
  * Where the picture goes: the surface is 640 x 512, 40 microseconds of each line at 16 pixels a microsecond from 15
- * microseconds after the horizontal sync starts, and 256 lines from 40 lines after the vertical sync starts, each line
- * drawn twice. The standard modes 0 to 6 fill it exactly; mode 7 has two lines of border at the top.
+ * microseconds after the horizontal sync starts, and 256 lines from 32 lines after the vertical sync starts, each line
+ * drawn twice. MOS 1.20 puts the first line of every mode 32 lines after the vertical sync starts (R7 35 in the 32-row
+ * modes, 28 in the 25-row ones and mode 7), so modes 0 to 6 fill it exactly and mode 7's 250 lines start at its top.
+ * (The first build had 256 lines from 40, from R7 34 and 27, not the MOS's 35 and 28, which cut off mode 0's top row.)
  * Copyright (c) 2026, the OSSys authors. BSD-3-Clause. */
 #include "beeb.h"
 #include <string.h>
@@ -18,7 +20,7 @@ void machine_vsync(machine *m, int active);
 uint8_t machine_screen_byte(machine *m, uint16_t addr);
 
 #define H_OFFSET 30                   /* half-microseconds from the horizontal sync to the surface's left edge */
-#define V_OFFSET 40                   /* lines from the vertical sync to the surface's top */
+#define V_OFFSET 32                   /* lines from the vertical sync to the surface's top */
 
 static const uint32_t RGB[8] = { 0x000000, 0x0000ff, 0x00ff00, 0x00ffff, 0xff0000, 0xff00ff, 0xffff00, 0xffffff };
 
@@ -53,8 +55,11 @@ void video_ula_write(video *v, int a, uint8_t val) {
 
 static inline int fast(const video *v) { return (v->ula_ctrl & 0x10) != 0; }
 
-/* The screen's wrap-around: where an address past &7FFF comes back to, by the latch's bits 4 and 5. */
-static const uint16_t WRAP[4] = { 0x4000, 0x5000, 0x2000, 0x2800 };
+/* The screen's wrap-around: what is taken from an address past &7FFF, by the latch's bits 4 (C0) and 5 (C1), so that
+ * it comes back to the screen's start: neither 16K (mode 3, from &4000), C0 alone 8K (mode 6, &6000), C1 alone 20K
+ * (modes 0 to 2, &3000), both 10K (modes 4 and 5, &5800). These are the bits MOS 1.20 writes for each mode, and each
+ * mode's size is the User Guide's; the first build had C0 alone and C1 alone the other way round. */
+static const uint16_t WRAP[4] = { 0x4000, 0x2000, 0x5000, 0x2800 };
 
 static inline uint32_t colour(const video *v, int idx) {
   uint8_t p = v->palette[idx];
@@ -119,25 +124,43 @@ static void new_frame(video *v) {
   v->tt_dbl_prev = v->tt_dbl_this = 0;
 }
 
+static void vsync_start(video *v, int fresh) {
+  v->vsync_left = (uint8_t)(v->reg[3] >> 4 ? v->reg[3] >> 4 : 16);
+  v->vs_fresh = (uint8_t)fresh;
+  v->frames++;
+  v->flash_count++;
+  v->frame_done = 1;
+  machine_vsync(v->m, 1);
+}
+
+/* In the interlace modes (R8's bit 0) a frame is two fields of 312.5 lines in the MOS's modes, as the 6845's data sheet
+ * has it: the odd field's vertical sync starts half a line late and the field is a line longer, so that a vertical sync
+ * comes every 20 ms exactly (312.5 lines of 64 microseconds). The picture's lines are counted from the start of the
+ * line the sync starts in, less the extra line, so both fields are drawn in the same place. */
 static void row_start(video *v) {
-  if (v->row == v->reg[7] && !v->in_adj && v->vsync_left == 0) {
-    v->vsync_left = (uint8_t)(v->reg[3] >> 4 ? v->reg[3] >> 4 : 16);
+  if (v->row == v->reg[7] && !v->in_adj && v->vsync_left == 0 && !v->vs_delay) {
     v->vs_line = 0;
-    v->frames++;
-    v->flash_count++;
-    v->frame_done = 1;
-    machine_vsync(v->m, 1);
+    v->vs_phase = (uint8_t)((v->reg[8] & 1) && v->odd_field ? v->reg[0] >> 1 : 0);
+    if (v->vs_phase) v->vs_delay = 1; else vsync_start(v, 1);
   }
   if (v->row == v->reg[6]) v->vdisp = 0;
+}
+
+/* The end of a field's vertical total and adjust (with the odd field's extra line in the interlace modes). */
+static void frame_end(video *v) {
+  if ((v->reg[8] & 1) && v->odd_field) { v->extra_line = 1; v->vdisp = 0; return; }
+  new_frame(v);
+  row_start(v);
 }
 
 static void end_of_line(video *v) {
   v->hc = 0;
   v->vs_line++;
-  if (v->vsync_left && --v->vsync_left == 0) machine_vsync(v->m, 0);
   int ivm = (v->reg[8] & 3) == 3;
-  if (v->in_adj) {
-    if (++v->adj >= v->reg[5]) { new_frame(v); row_start(v); }
+  /* (The odd field's extra line is not counted for the picture's place, which stays the same in both fields.) */
+  if (v->extra_line) { v->extra_line = 0; v->vs_line--; new_frame(v); row_start(v); }
+  else if (v->in_adj) {
+    if (++v->adj >= v->reg[5]) frame_end(v);
   } else if (v->sl >= (ivm ? (v->reg[9] & ~1) : v->reg[9])) {
     /* The end of a character row. */
     int bottom = v->tt_dbl_this && !v->tt_dbl_prev;
@@ -145,7 +168,7 @@ static void end_of_line(video *v) {
     v->sl = ivm ? v->odd_field : 0;
     if (v->row == v->reg[4]) {
       if (v->reg[5]) { v->in_adj = 1; v->adj = 0; v->row++; }
-      else { new_frame(v); row_start(v); }
+      else frame_end(v);
     } else {
       v->row = (uint8_t)((v->row + 1) & 0x7f);
       v->ma_row = (uint16_t)(v->ma_row + v->reg[1]);
@@ -162,6 +185,12 @@ static void end_of_line(video *v) {
 static void char_clock(video *v) {
   int units = fast(v) ? 1 : 2;
   if (v->hc == v->reg[2]) { v->hs_time = 0; v->hsync_left = v->reg[3] & 15; }
+  /* The vertical sync, counted in lines from the point in the line it started at. */
+  if (v->hc == v->vs_phase) {
+    if (v->vs_delay) { v->vs_delay = 0; vsync_start(v, 0); }
+    else if (v->vs_fresh) v->vs_fresh = 0;
+    else if (v->vsync_left && --v->vsync_left == 0) machine_vsync(v->m, 0);
+  }
   int disp = v->hc < v->reg[1] && v->vdisp;
   uint16_t ma = (uint16_t)(v->ma_row + v->hc);
   /* The CRTC's cursor signal: at the cursor's address, on the lines it covers, when blinking lets it, delayed by
@@ -187,6 +216,8 @@ void video_catchup(video *v, uint64_t now) {
     v->at += (uint64_t)clk;
   }
   int clk = fast(v) ? 1 : 2;
-  v->due = v->at + (uint64_t)(v->reg[0] + 1 - v->hc) * (uint64_t)clk;
+  int last = v->reg[0];
+  if (v->vs_phase && (v->vs_delay || v->vsync_left) && v->hc <= v->vs_phase) last = v->vs_phase;
+  v->due = v->at + (uint64_t)(last >= v->hc ? last + 1 - v->hc : 1) * (uint64_t)clk;
   if (v->due <= now) v->due = now + 1;
 }

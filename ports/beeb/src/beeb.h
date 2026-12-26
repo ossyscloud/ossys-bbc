@@ -9,9 +9,10 @@
 #define BEEB_BEEB_H
 #include <stdint.h>
 #include <stddef.h>
+#include <stdio.h>
 #include "cpu6502.h"
 
-#define BEEB_W 640                   /* the surface: the 256 lines of a frame drawn twice, 40 microseconds of each */
+#define BEEB_W 640                   /* the surface: 256 lines of a frame drawn twice, 40 microseconds of each */
 #define BEEB_H 512
 #define CYCLES_PER_SECOND 2000000
 #define CYCLES_PER_FRAME 40000       /* 20 ms: a 50 Hz frame */
@@ -47,7 +48,8 @@ typedef struct video {
   uint8_t reg[18], addr;
   uint8_t ula_ctrl, palette[16];
   /* The counters, as the 6845 keeps them. */
-  uint8_t hc, sl, row, adj, in_adj, vsync_left, hsync_left, odd_field;
+  uint8_t hc, sl, row, adj, in_adj, vsync_left, hsync_left, odd_field, extra_line;
+  uint8_t vs_phase, vs_delay, vs_fresh;  /* where in the line the vertical sync is counted from; it is to start there */
   uint16_t ma, ma_row;
   uint8_t hdisp, vdisp;              /* display enable, horizontal and vertical */
   int hs_time;                       /* half-microseconds since this line's horizontal sync began */
@@ -76,6 +78,47 @@ void teletext_char(uint32_t *row0, uint32_t *row1, int x, uint8_t code, int s, i
 /* The front end's own teletext page (40 x 25 bytes), drawn as the chip would, for the ROMs-needed page. */
 void teletext_page(uint32_t *fb, const uint8_t *page, int flash_on);
 
+/* ---- disc images (disc.c) and the 8271 (i8271.c) ---- */
+#define DISC_MAX (80 * 10 * 256)     /* a side: 80 tracks of 10 sectors of 256 bytes */
+typedef struct drive {
+  uint8_t img[DISC_MAX * 2];         /* the image file's bytes */
+  size_t size;                       /* how many of them the file has */
+  int loaded, dsd, protect, dirty;
+  uint64_t last_write;
+  char path[512];                    /* the image put in */
+  char target[512];                  /* where its changes are written: itself, a copy kept apart, or nowhere ("") */
+} drive;
+extern drive drives[2];
+extern const char *discs_apart_dir;
+int disc_insert(int unit, const char *path, int protect);
+void disc_eject(int unit);
+int disc_flush(int unit);
+void discs_flush_all(void);
+void discs_tick(uint64_t now);
+uint8_t *disc_sector(int unit, int side, int track, int sector);
+void disc_written(int unit, int side, int track, int sector, uint64_t now);
+
+typedef struct fdc {
+  uint8_t status, result, data;
+  uint8_t cmd, param[5], nparam, want;
+  uint8_t phase;                     /* FDC_* in i8271.c */
+  uint8_t unit, side;                /* the drive the command selected, and the side the drive output names */
+  uint8_t head[2];                   /* each drive's head, by track */
+  uint8_t loaded;                    /* the head is loaded */
+  uint8_t step, settle, load;        /* the Specify command's times */
+  uint8_t reg[0x40];                 /* the special registers, by their numbers */
+  uint8_t track, sector, count, done_sectors, deleted;
+  uint16_t pos, len;                 /* the byte in the transfer, and its length */
+  uint8_t ids[4 * 32];               /* Format's IDs as the host gives them */
+  int line;                          /* the INT output (to the processor's NMI) */
+  uint64_t due;
+  struct machine *m;
+} fdc;
+void fdc_reset(fdc *f);
+uint8_t fdc_read(fdc *f, int reg);
+void fdc_write(fdc *f, int reg, uint8_t val);
+void fdc_event(fdc *f, uint64_t now);
+
 /* ---- the machine (machine.c) ---- */
 enum { ROM_EMPTY = 0, ROM_ROM, ROM_RAM };
 
@@ -92,6 +135,7 @@ typedef struct machine {
   uint8_t sysa_out;                  /* what the system VIA's port A drives (the slow data bus) */
   via sysvia, uservia;
   video vid;
+  fdc fdc;
   /* The keyboard matrix: keys[row * 16 + column], each a count of the reasons it is held. */
   uint8_t keys[128];
   uint8_t links;                     /* the keyboard links (row 0, columns 2 to 9) */
@@ -106,6 +150,7 @@ typedef struct machine {
   int want_hash;                     /* print the hash of the next frame completed */
   const char *shot;                  /* and write it as <shot>-<n>.png */
   int shots;
+  char shot_once[512];               /* or, for a script's hash, as this file */
   uint32_t fb[BEEB_W * BEEB_H];
 } machine;
 
@@ -125,6 +170,8 @@ typedef struct rom_found {
   char name[64];                     /* what it is, as the table knows it, or the file's own name */
   int kind;                          /* ROMK_* below */
   int supported;
+  int rank;                          /* a disc filing system's place in the order the machine is fitted by */
+  int slot;                          /* the sideways slot it goes in, or -1 (the MOS, or left out) */
   size_t size;
 } rom_found;
 enum { ROMK_UNKNOWN = 0, ROMK_MOS12, ROMK_BASIC2, ROMK_DFS, ROMK_OTHER_DFS, ROMK_MOS320, ROMK_LANGUAGE };
@@ -139,6 +186,7 @@ extern const char *const ROMS_DEFAULT_DIR;
 int roms_scan(rom_set *s, const char *dir);
 const char *roms_dir(const char *given);
 int roms_load(machine *m, const rom_set *s);
+void roms_list(const rom_set *s, FILE *to);
 int load_file(const char *path, uint8_t *buf, size_t max, size_t *got);
 void sha1(const uint8_t *data, size_t n, uint8_t out[20]);
 
@@ -150,6 +198,10 @@ void keys_release_all(machine *m);
 void keys_tick(machine *m);
 int keys_break(const char *code, const char *key, uint32_t mods);
 void keys_type(machine *m, char c, int down);
+
+/* ---- scripts for the tests (script.c) ---- */
+int script_load(const char *path);
+int script_frame(machine *m, long frame);
 
 /* ---- the 6502 tests (cputest.c) ---- */
 int cputest_run(const char *file);

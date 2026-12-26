@@ -147,7 +147,7 @@ void teletext_page(uint32_t *fb, const uint8_t *page, int flash_on) {
   for (int row = 0; row < 25; row++) {
     int seen = 0;
     for (int s = 0; s < 10; s++) {
-      int y = 2 + row * 10 + s;
+      int y = row * 10 + s;               /* where the MOS's mode 7 puts it: at the top */
       uint32_t *r0 = fb + (size_t)(2 * y) * BEEB_W;
       teletext_line_start();
       for (int col = 0; col < 40; col++) teletext_char(r0, r0 + BEEB_W, col * 16, page[row * 40 + col], s, bottom, flash_on, &seen);

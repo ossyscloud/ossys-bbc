@@ -40,6 +40,18 @@ ptr = $72
 mode = $74
 tmp = $75
 str = $76
+nidx = $78
+nres = $79
+ndone = $7A
+nwr = $7B
+sum = $7C
+
+fdc = $FE80
+FSTAT = 0
+FRES = 1
+FCMD = 0
+FPAR = 1
+FDATA = 4
 
         .org $C000
 
@@ -153,9 +165,140 @@ shown:  JSR vsync
         JSR phex
         LDA #10
         STA out
+
+; ---- the disc: the 8271, byte by byte by NMI ----
+; Specify (fast steps), then: read track 0 sector 0 and print its first four bytes; write track 1 sector 1 with the
+; bytes 0 to 255; read it back and print the sum of its bytes; seek to track 5 and print the current track register;
+; read the drive's status. Each command's result is printed after it: "D" then the lot on one line.
+        LDA #'D'
+        STA out
+        LDA #$35                ; Specify the initialisation: step 1, settle 1, head load 0
+        JSR fdccmd
+        LDA #$0D
+        JSR fdcpar
+        LDA #1
+        JSR fdcpar
+        LDA #1
+        JSR fdcpar
+        LDA #0
+        JSR fdcpar
+        LDA #0                  ; read track 0 sector 0, one sector of 256 bytes (drive 0: &40 + &13)
+        STA nwr
+        LDA #$53
+        LDX #0
+        LDY #0
+        JSR xfer
+        LDA $0400
+        JSR phex
+        LDA $0401
+        JSR phex
+        LDA $0402
+        JSR phex
+        LDA $0403
+        JSR phex
+        LDX #0                  ; write track 1 sector 1 with 0 to 255 (&40 + &0B)
+wfill:  TXA
+        STA $0500,X
+        INX
+        BNE wfill
+        LDA #1
+        STA nwr
+        LDA #$4B
+        LDX #1
+        LDY #1
+        JSR xfer
+        LDA #0                  ; and read it back over the first copy
+        STA nwr
+        LDA #$53
+        LDX #1
+        LDY #1
+        JSR xfer
+        LDA #0
+        STA sum
+        LDX #0
+csum:   LDA $0400,X
+        CLC
+        ADC sum
+        STA sum
+        INX
+        BNE csum
+        LDA #' '
+        STA out
+        LDA sum
+        JSR phex
+        LDA #$69                ; Seek to track 5 (&40 + &29), then read the special register &12, its track
+        JSR fdccmd
+        LDA #5
+        JSR fdcpar
+        JSR fwait
+        LDA #$7D
+        JSR fdccmd
+        LDA #$12
+        JSR fdcpar
+        JSR fresult
+        LDA #$6C                ; Read Drive Status (&40 + &2C)
+        JSR fdccmd
+        JSR fresult
+        LDA #10
+        STA out
         LDA #0
         STA quit
 stop:   JMP stop
+
+; Gives the 8271 the command in A, waiting until it is not busy.
+fdccmd: PHA
+fcw:    LDA fdc+FSTAT
+        BMI fcw
+        PLA
+        STA fdc+FCMD
+        RTS
+; Gives it a parameter, waiting until the last was taken.
+fdcpar: PHA
+fpw:    LDA fdc+FSTAT
+        AND #$20
+        BNE fpw
+        PLA
+        STA fdc+FPAR
+        RTS
+; A transfer of one 256-byte sector by NMI: command A, track X, sector Y; then prints " " and the result.
+xfer:   PHA
+        LDA #0
+        STA nidx
+        STA ndone
+        PLA
+        JSR fdccmd
+        TXA
+        JSR fdcpar
+        TYA
+        JSR fdcpar
+        LDA #$21
+        JSR fdcpar
+xw:     LDA ndone
+        BEQ xw
+        LDA #' '
+        STA out
+        LDA nres
+        JMP phex
+; Waits for a command's end by its NMI (the seek's), then prints " " and the result.
+fwait:  LDA #0
+        STA ndone
+        LDA #$FF
+        STA nidx
+fw:     LDA ndone
+        BEQ fw
+        LDA #' '
+        STA out
+        LDA nres
+        JMP phex
+; Prints " " and the result of a command that gives one without an interrupt.
+fresult:
+        LDA fdc+FSTAT
+        AND #$10
+        BEQ fresult
+        LDA #' '
+        STA out
+        LDA fdc+FRES
+        JMP phex
 
 ; Prints whether the key A names is pressed: "K<key>=<0 or 1>".
 key:    STA tmp
@@ -324,7 +467,32 @@ irq2:   LDA usr+IFR
 irq3:   PLA
         RTI
 
-nmi:    RTI
+; The 8271's NMI: a byte to take or give (status bit 2), else the command's end, whose result is kept.
+nmi:    PHA
+        LDA fdc+FSTAT
+        AND #$04
+        BEQ nend
+        TXA
+        PHA
+        LDX nidx
+        LDA nwr
+        BNE ngive
+        LDA fdc+FDATA
+        STA $0400,X
+        JMP nnext
+ngive:  LDA $0500,X
+        STA fdc+FDATA
+nnext:  INC nidx
+        PLA
+        TAX
+        PLA
+        RTI
+nend:   LDA fdc+FRES
+        STA nres
+        LDA #1
+        STA ndone
+        PLA
+        RTI
 
 hello:  .text "testrom 1"
         .byte 10, 0
@@ -335,20 +503,21 @@ t1s:    .text "T1="
 t2s:    .text " T2="
         .byte 0
 
-; The CRTC's registers 0 to 13 for each mode (two bytes over, to make 16), as the MOS sets them.
-crtcs:  .byte 127, 80, 98, $28, 38, 0, 32, 34, $01, 7, $67, 8, $06, $00, 0, 0
-        .byte 127, 80, 98, $28, 38, 0, 32, 34, $01, 7, $67, 8, $06, $00, 0, 0
-        .byte 127, 80, 98, $28, 38, 0, 32, 34, $01, 7, $67, 8, $06, $00, 0, 0
-        .byte 127, 80, 98, $28, 30, 2, 25, 27, $01, 9, $67, 9, $08, $00, 0, 0
-        .byte 63, 40, 49, $24, 38, 0, 32, 34, $01, 7, $67, 8, $0B, $00, 0, 0
-        .byte 63, 40, 49, $24, 38, 0, 32, 34, $01, 7, $67, 8, $0B, $00, 0, 0
-        .byte 63, 40, 49, $24, 30, 2, 25, 27, $01, 9, $67, 9, $0C, $00, 0, 0
-        .byte 63, 40, 51, $24, 30, 2, 25, 27, $93, 18, $72, 19, $28, $00, 0, 0
+; The CRTC's registers 0 to 13 for each mode (two bytes over, to make 16), as MOS 1.20 sets them (read from it running).
+crtcs:  .byte 127, 80, 98, $28, 38, 0, 32, 35, $01, 7, $67, 8, $06, $00, 0, 0
+        .byte 127, 80, 98, $28, 38, 0, 32, 35, $01, 7, $67, 8, $06, $00, 0, 0
+        .byte 127, 80, 98, $28, 38, 0, 32, 35, $01, 7, $67, 8, $06, $00, 0, 0
+        .byte 127, 80, 98, $28, 30, 2, 25, 28, $01, 9, $67, 9, $08, $00, 0, 0
+        .byte 63, 40, 49, $24, 38, 0, 32, 35, $01, 7, $67, 8, $0B, $00, 0, 0
+        .byte 63, 40, 49, $24, 38, 0, 32, 35, $01, 7, $67, 8, $0B, $00, 0, 0
+        .byte 63, 40, 49, $24, 30, 2, 25, 28, $01, 9, $67, 9, $0C, $00, 0, 0
+        .byte 63, 40, 51, $24, 30, 2, 25, 28, $93, 18, $72, 19, $28, $00, 0, 0
 ulas:   .byte $9C, $D8, $F4, $9C, $88, $C4, $88, $4B
 starts: .byte $30, $30, $30, $40, $58, $58, $60, $7C
-; The wrap-around (latch bits 4 and 5, written as "value, bit"): 20K, 20K, 20K, 16K, 10K, 10K, 8K, and mode 7's.
-wrap4:  .byte $0C, $0C, $0C, $04, $0C, $0C, $04, $04
-wrap5:  .byte $05, $05, $05, $05, $0D, $0D, $0D, $05
+; The wrap-around (latch bits 4 and 5, written as "value, bit"), as MOS 1.20 sets them: 20K (bit 5 alone), 16K
+; (neither), 10K (both), 8K (bit 4 alone), and mode 7's (neither).
+wrap4:  .byte $04, $04, $04, $04, $0C, $0C, $0C, $04
+wrap5:  .byte $0D, $0D, $0D, $05, $0D, $0D, $05, $05
 ; The palette: for each mode, the physical colour (exclusive-ORed with 7, as the ULA takes it) of each of the 16
 ; logical entries. Mode 0, 3, 4, 6: black and white by bit 3; 1, 5: black, red, yellow, white by bits 3 and 1; 2: each
 ; its own (8 to 15 flashing); 7: unused.
