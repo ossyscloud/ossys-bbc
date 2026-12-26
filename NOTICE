@@ -1,0 +1,75 @@
+ossys-bbc: which files are under which licence
+
+Everything here is OSSys's own work, under OSSys's BSD 3-Clause licence
+(LICENSE, and below): the program's sources (ports/beeb/src), the recipe
+(ports/beeb/build.sh), the tools (ports/beeb/tools), the test ROM
+(ports/beeb/roms/testrom.s), the manifest, the application
+(apps/Utilities/!BBCMicro, its sprite drawn for it), the tests,
+component.json, this NOTICE and README.md. The emulator was written from the
+chips' data sheets and Acorn's published descriptions of the machine; GPL
+emulators were not copied from. The notes that follow say what in it comes
+from, or was written by reading, other people's work.
+
+
+Others' data within these files
+
+ports/beeb/src/saa5050.c
+    The SAA5050's character matrices (the UK set), as Bedstead records them
+    from the Mullard SAA5050 series data sheet of July 1982. Bedstead is Ben
+    Harris's (https://bjh21.me.uk/bedstead/), released under CC0 1.0
+    Universal. Its author holds that the chip's original designs may be copied
+    in the United Kingdom by making and using a typeface, under section 55 of
+    the Copyright, Designs and Patents Act 1988, since articles in that
+    typeface were marketed more than 25 years ago; Debian, reading the same
+    terms, keeps Bedstead out of its main archive for the chance that other
+    uses of the designs are not covered. beeb uses them only as a typeface: to
+    draw teletext characters.
+
+ports/beeb/src/roms.c
+    The SHA-1 hashes of Acorn's ROMs, by which the user's own are recognised,
+    are those listed in MAME's BBC drivers (src/mame/acorn/bbcb.cpp,
+    src/mame/acorn/bbcm.cpp, src/devices/bus/bbc/fdc/acorn.cpp; copyright
+    Gordon Jefferyes, Nigel Barnes and MAME's other contributors, under the
+    BSD 3-Clause licence), each with the file and line it came from. Only the
+    hashes, which are facts about the ROMs, were taken.
+
+
+Others' work fetched rather than kept
+
+The 6502 test suites
+    ports/beeb/tools/cputests.ts fetches, into .cache (never into the tree or
+    an image), SingleStepTests/65x02's NMOS 6502 cases (MIT licence, Thomas
+    Harte et al.), keeping a sample, and Klaus Dormann's 6502 functional test
+    as its repository publishes it assembled (GPL-3.0), which the tests run.
+
+
+OSSys's licence
+
+BSD 3-Clause License
+
+Copyright (c) 2026, Nick Brown
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

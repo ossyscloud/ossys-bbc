@@ -1,0 +1,20 @@
+{
+  "name": "ossys-bbc",
+  "licence": "BSD-3-Clause",
+  "required": false,
+  "needs": [
+    "ossys"
+  ],
+  "ports": [
+    "beeb"
+  ],
+  "apps": [
+    "Utilities/!BBCMicro"
+  ],
+  "bundles": [],
+  "iconsets": [],
+  "tests": [
+    "tests/bbc.test.ts",
+    "tests/bbc.spec.ts"
+  ]
+}

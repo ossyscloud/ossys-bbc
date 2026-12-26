@@ -1,0 +1,24 @@
+{
+  "name": "bbc",
+  "title": "BBC Micro programs",
+  "version": "0.1.0",
+  "kind": "confined",
+  "program": "/usr/bin/beeb",
+  "launch": ["/usr/bin/beeb", "-boot"],
+  "recognise": [],
+  "reach": {
+    "interfaces": ["ossys:kernel/process", "ossys:desktop/wimp", "ossys:audio/output", "ossys:system/personalities"],
+    "files": { "/home": "rw", "/home/!Boot/Choices/emulators/BBC": "rw", "/home/!Boot/Resources/emulators/BBC": "ro", "/tmp": "rw", "/apps": "ro", "/host/dropped": "ro" },
+    "starts": [],
+    "commands": [],
+    "network": false,
+    "clipboard": false,
+    "print": false
+  },
+  "desktop": {
+    "label": "BBC Micro",
+    "start": "/apps/Utilities/!BBCMicro/!Boot",
+    "sprites": "bbc_"
+  },
+  "note": "A BBC Micro Model B in a window, with the user's own ROMs from /home/!Boot/Resources/emulators/BBC/ROMs (known by their contents, whatever their names). Disc and tape images are to come."
+}

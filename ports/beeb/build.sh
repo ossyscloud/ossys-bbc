@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# The BBC Micro personality: the beeb program (src/ here), built with ossys-cc, and its manifest. Installed as
+# /usr/bin/beeb and /usr/lib/personalities/bbc.json (personality.json beside this file), which is all the base needs to
+# know of it: the Personalities module reads every manifest in that directory, so the files the manifest recognises are
+# started by the program it names, and Configure ▸ System lists it.
+#
+# beeb is a plain POSIX program: no threads, no setjmp, no Asyncify (it never forks). The screen's window is OSSys's (the
+# base's packages/c: the C bindings and the desktop program's layer). It is marked as the confined personality bbc's
+# program (a custom section "ossys.confine" naming it, appended here), so the kernel holds it to the manifest's reach.
+#
+# No ROM is built, fetched or installed here: the user's own are looked for at run time (src/roms.c). The component's own
+# test ROM (roms/testrom.s, assembled by tools/asm6502.ts) is built into .cache/bbc for the tests, never into the image.
+# With --native, also a build for the build machine itself into .cache/bbc/native/beeb (the tests run it).
+source "${OSSYS_ROOT:?the base checkout: pnpm ports sets it}/toolchains/ports/lib.sh"
+here="$(port beeb)"
+work="$repo/.cache/bbc"
+mkdir -p "$work/bin"
+srcs=("$here"/src/*.c)
+c="$repo/packages/c"
+
+if ! up_to_date beeb "${srcs[@]}" "$here"/src/*.h "$here/personality.json" "$c/ossys.c" "$c/wimp.c" "$c/include/ossys.h" "$c"/include/ossys/*.h \
+    || [ ! -f "$work/bin/beeb" ] || [ ! -f "$out/usr/bin/beeb" ]; then
+  "$repo/toolchains/musl/ossys-cc" -O2 -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -Werror -Wl,--strip-all \
+    -I"$c/include" -o "$work/bin/beeb" "${srcs[@]}" "$c/ossys.c" "$c/wimp.c" -lm
+  # Marked as the confined personality bbc's program: a custom section "ossys.confine" holding its name, appended (17
+  # bytes: section id 0, the size 17, the name's length 13, the name, then "bbc").
+  printf '\000\021\015ossys.confinebbc' >> "$work/bin/beeb"
+  install -D -m 755 "$work/bin/beeb" "$out/usr/bin/beeb"
+  install -D -m 644 "$here/personality.json" "$out/usr/lib/personalities/bbc.json"
+  mark_built beeb
+  echo "port: beeb -> $out/usr/bin/beeb"
+fi
+
+if [ "${1:-}" = --native ]; then
+  mkdir -p "$work/native"
+  gcc -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -Werror -o "$work/native/beeb" "${srcs[@]}"
+  node "$here/tools/asm6502.ts" "$here/roms/testrom.s" "$work/testrom.bin"
+  echo "built $work/native/beeb and $work/testrom.bin"
+fi

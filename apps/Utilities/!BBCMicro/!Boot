@@ -1,0 +1,5 @@
+#!/bin/sh
+# !Boot for BBCMicro, also the BBC Micro personality's start (its manifest's desktop.start), which the Filer reads at the
+# desktop's start: its sprite, and its name on the icon bar.
+filer sprites "$APP/!Sprites"
+filer barname "BBC Micro"
