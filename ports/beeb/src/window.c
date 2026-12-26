@@ -1,6 +1,7 @@
 /* The machine's screen as one OSSys window: a canvas with a pixel surface of 640 x 512 that scales to the window (the
  * Wimp's set-fit: the shape kept, black bars, pixels crisp), raw input for the keys (key-down and key-up with the DOM's
  * code and key), the desktop's own menu (show-menu: nothing is drawn inside the BBC's screen), files dropped on it,
+ * the system's file chooser for a disc (choose-file, ADR 0139),
  * whether it can be seen (the surface's state), and the personality's settings (get-option, which a program the user has
  * confined may ask only for its own, personalities.bbc.*). Built natively, for the tests, there is no window.
  * Copyright (c) 2026, the OSSys authors. BSD-3-Clause. */
@@ -23,6 +24,9 @@
 static ossys_handle win, wimp;
 static int32_t surface;
 static uint32_t win_id;
+/* The request to the system's file chooser while it is open (ADR 0139), and its id. */
+static ossys_handle choice;
+static uint32_t choice_id;
 
 int win_open(const char *title) {
   if (!wimp && ossys_lookup(OSSYS_DESKTOP_WIMP, &wimp) != 0) { wimp = 0; return -1; }
@@ -90,18 +94,42 @@ int win_menu(const char *title, const menu_item *items, int n) {
   return r;
 }
 
+int win_choose(const char *title, const char *start, const char *types) {
+  if (!wimp || !win) return -1;
+  const char *each[4];
+  char kept[64];
+  uint32_t n = 0;
+  snprintf(kept, sizeof kept, "%s", types);
+  for (char *at = strtok(kept, ","); at && n < 4; at = strtok(NULL, ",")) each[n++] = at;
+  /* (Asked again for the other drive while it is open: the first is withdrawn, its window closed.) */
+  if (choice) { ossys_drop(choice); choice = 0; }
+  ossys_desktop_file_choice_options_t options = { title, start, { each, n }, false, false };
+  if (ossys_desktop_wimp_choose_file(wimp, options, &choice, NULL) != 0) { choice = 0; return -1; }
+  if (ossys_desktop_file_choice_id(choice, &choice_id) != 0) choice_id = 0;
+  return 0;
+}
+
 int win_poll(int timeout_ms, win_event *out, int max) {
   if (!win) return 0;
   ossys_desktop_input_event_list_t list;
   ossys_desktop_error_t error;
   ossys_release();
   if (ossys_desktop_wimp_poll_input(wimp, timeout_ms, 64, &list, &error) != 0) return 0;
-  int n = 0;
+  int n = 0, answered = 0;
   for (uint32_t i = 0; i < list.len && n < max; i++) {
     const ossys_desktop_input_event_t *e = &list.items[i];
     const ossys_desktop_event_t *ev = &e->event;
     win_event *o = &out[n];
     memset(o, 0, sizeof *o);
+    /* (The chooser's answer: the request is let go once the events have been read.) */
+    if (ev->kind == OSSYS_DESKTOP_EVENT_KIND_FILE_CHOSEN) {
+      if (!choice || ev->target != choice_id) continue;
+      answered = 1;
+      o->kind = WIN_CHOSEN; o->index = ev->index;
+      snprintf(o->text, sizeof o->text, "%s", ev->text ? ev->text : "");
+      n++;
+      continue;
+    }
     /* (A menu's choice and the session's end are the program's, whatever window they name.) */
     if (ev->kind == OSSYS_DESKTOP_EVENT_KIND_MENU_CHOICE) {
       o->kind = WIN_MENU_CHOICE; o->index = ev->index;
@@ -135,6 +163,7 @@ int win_poll(int timeout_ms, win_event *out, int max) {
     }
     n++;
   }
+  if (answered && choice) { ossys_drop(choice); choice = 0; }
   return n;
 }
 
@@ -149,6 +178,7 @@ void win_close(void) {}
 void win_answer_quit(int agree) { (void)agree; }
 const char *win_option(const char *name) { (void)name; return ""; }
 int win_menu(const char *title, const menu_item *items, int n) { (void)title; (void)items; (void)n; return -1; }
+int win_choose(const char *title, const char *start, const char *types) { (void)title; (void)start; (void)types; return -1; }
 int win_poll(int timeout_ms, win_event *out, int max) { (void)timeout_ms; (void)out; (void)max; return 0; }
 
 #endif

@@ -82,8 +82,9 @@ it out; `-wav <file>` writes the samples (16-bit, one channel) to a file.
 ## The menu
 
 The desktop's menu, on the menu button over the window or the Menu key:
-Break, Shift-Break, Ctrl-Break; Pause; Discs (each drive's disc, Insert by
-path, Eject, Write-protect, and the changes kept apart, each forgotten by
+Break, Shift-Break, Ctrl-Break; Pause; Discs (each drive's disc, Insert...
+from the system's file chooser (ADR 0139; a path typed only where there is
+none), Eject, Write-protect, and the changes kept apart, each forgotten by
 choosing it); Speed (real, or as fast as it will go); Keys (by character or
 by position, and Ctrl-N, Ctrl-T and Ctrl-W, which the browser keeps); ROMs
 (what each file in the folder is for); State (save and load); Mute;

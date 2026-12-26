@@ -127,7 +127,7 @@ test("with the user's ROMs: BASIC's prompt, typing, a real machine's pace, and a
   expect(await sh(page, term, "head -c 16 /home/web.ssd | tr -c 'A-Z!' .; echo")).toMatch(/MINE/);
 });
 
-test("Configure ▸ BBC Micro: its settings reach the machine; the desktop's menu over it; a disc dropped on it", async ({ page }) => {
+test("Configure ▸ BBC Micro: its settings reach the machine; the desktop's menu over it; a disc dropped on it, and one inserted through the file chooser", async ({ page }) => {
   test.setTimeout(300_000);
   const term = await onDesktop(page);
   // The section, from the component (the manifest's desktop.configure), opened by itself.
@@ -183,6 +183,16 @@ test("Configure ▸ BBC Micro: its settings reach the machine; the desktop's men
   expect(at).not.toBeNull();
   await item(viewer(page, "/home"), "drop.ssd").dragTo(canvas, { targetPosition: at!, force: true });
   await expect(screen.locator(".title")).toHaveText(/drop\.ssd in drive 0/, { timeout: 20_000 });
+  // Discs ▸ Drive 1 ▸ Insert...: the system's file chooser (ADR 0139), naming the machine, showing disc images.
+  await canvas.click({ button: "right", position: at!, force: true });
+  await page.locator('.menu > .entry[data-text="Discs"]').last().hover();
+  await page.locator('.menu .entry[data-text="Drive 1"]').last().hover();
+  await page.locator('.menu .entry[data-text="Insert..."]').last().click();
+  const chooser = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: /asks: Insert a disc in drive 1$/ }) });
+  await expect(chooser).toBeVisible({ timeout: 20_000 });
+  await item(chooser, "drop.ssd").dblclick();
+  await expect(chooser).toHaveCount(0);
+  await expect(screen.locator(".title")).toHaveText(/drop\.ssd in drive 1/, { timeout: 20_000 });
   await canvas.click({ button: "right", position: at!, force: true });
   await page.locator('.menu > .entry[data-text="Quit"]').last().click();
   await expect(screen).toHaveCount(0, { timeout: 20_000 });

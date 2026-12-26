@@ -1,6 +1,6 @@
 /* The BBC Micro's menu: the desktop's own, shown by the Wimp over the window when the menu button is pressed in it (or
  * the keyboard's Menu key), nothing drawn inside the BBC's screen. Break, Shift-Break and Ctrl-Break; Pause; Discs
- * (each drive's disc, Insert by its path, Eject, Write-protect; the changes kept apart for discs that cannot be
+ * (each drive's disc, Insert from the system's file chooser, Eject, Write-protect; the changes kept apart for discs that cannot be
  * written, each to forget); Speed (real, or as fast as it will go); Keys (by character or by position, and the keys a
  * browser keeps from a page, sent); ROMs (what the folder holds and what each file is used for); State (save and
  * load); Mute; Screenshot; Quit. Also discs dropped on the window: into drive 0, or drive 1 with Shift held.
@@ -102,13 +102,9 @@ void menu_show(machine *m) {
     int d = add(t, discs, A_NONE, 0);
     int what = add(drives[u].loaded ? leaf(drives[u].path) : "No disc", d, A_NONE, 0);
     items[what].disabled = 1; items[what].separator = 1;
-    int ins = add("Insert", d, A_INSERT, u);
-    /* (There is no chooser of the desktop's for a program to open a disc from the user's files (ADR 0136 says it does not
-   exist yet), so Insert takes a path typed in this field, as before, confined or not. The field holds the path to insert: the folder of the disc there now, else the home folder.) */
-    static char fields[2][512];
-    if (drives[u].loaded) { snprintf(fields[u], sizeof fields[u], "%s", drives[u].path); char *s = strrchr(fields[u], '/'); if (s) s[1] = 0; }
-    else snprintf(fields[u], sizeof fields[u], "/home/");
-    items[ins].field = fields[u];
+    /* (Insert... opens the system's file chooser for a disc image (ADR 0139), which lends what the user picks to a
+       confined machine; where there is none, a path is typed instead: insert_typed.) */
+    add("Insert...", d, A_INSERT, u);
     int ej = add("Eject", d, A_EJECT, u); items[ej].disabled = !drives[u].loaded;
     int wp = add("Write-protect", d, A_PROTECT, u); items[wp].ticked = drives[u].protect;
   }
@@ -204,6 +200,48 @@ static void insert(int unit, const char *path) {
   note(msg);
 }
 
+/* The folder of the disc in a drive now ("" if none: the chooser then opens at home, the field at /home/). */
+static void disc_folder(int unit, char *out, size_t size) {
+  out[0] = 0;
+  if (!drives[unit].loaded) return;
+  snprintf(out, size, "%s", drives[unit].path);
+  char *s = strrchr(out, '/');
+  if (s) s[1] = 0;
+}
+
+/* The drive the chooser was opened for. */
+static int choosing;
+
+/* Without the chooser (an older desktop, or none running): a menu of one field to type the disc's path in, as Insert
+ * was before, which holds the folder of the disc there now, else the home folder. */
+static void insert_typed(int unit) {
+  static char field[512];
+  char t[64];
+  disc_folder(unit, field, sizeof field);
+  if (!field[0]) snprintf(field, sizeof field, "/home/");
+  n = 0;
+  snprintf(t, sizeof t, "Insert in drive %d", unit);
+  int i = add(t, -1, A_INSERT, unit);
+  items[i].field = field;
+  win_menu("Disc's path", items, n);
+}
+
+static void insert_chosen(int unit) {
+  char title[64], start[512];
+  snprintf(title, sizeof title, "Insert a disc in drive %d", unit);
+  disc_folder(unit, start, sizeof start);
+  if (win_choose(title, start, "ssd,dsd") != 0) { insert_typed(unit); return; }
+  choosing = unit;
+}
+
+void front_chosen(machine *m, const char *paths, int count) {
+  (void)m;
+  char path[600];
+  if (count < 1) return;
+  snprintf(path, sizeof path, "%.*s", (int)strcspn(paths, "\n"), paths);
+  insert(choosing, path);
+}
+
 void front_drop(machine *m, const char *paths, int shift) {
   (void)m;
   /* The first disc image dropped goes in drive 0 (drive 1 with Shift held), a second in the other. */
@@ -227,7 +265,7 @@ void menu_chosen(machine *m, int index, const char *text) {
   case A_BOOT: front_hold(m, 0x00, 30); machine_break(m); break;     /* Shift held 0.6 s, as a person holds it */
   case A_HARD: front_hold(m, 0x01, 5); machine_break(m); break;
   case A_PAUSE: front.paused = !front.paused; front_title(); break;
-  case A_INSERT: insert(arg, text ? text : ""); break;
+  case A_INSERT: if (text && *text) insert(arg, text); else insert_chosen(arg); break;
   case A_EJECT: disc_eject(arg); break;
   case A_PROTECT: drives[arg].protect = !drives[arg].protect; break;
   case A_FORGET: disc_forget(kept_paths[arg]); break;

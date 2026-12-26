@@ -197,6 +197,7 @@ static void handle(machine *m, const win_event *e, int nev) {
     case WIN_MENU_BUTTON: menu_show(m); break;
     case WIN_MENU_CHOICE: menu_chosen(m, e[i].index, e[i].text); break;
     case WIN_DROP: front_drop(m, e[i].text, e[i].shift); break;
+    case WIN_CHOSEN: front_chosen(m, e[i].text, e[i].index); break;
     }
   }
 }

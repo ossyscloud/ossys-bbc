@@ -239,7 +239,7 @@ int cputest_dormann(const char *file);
 /* ---- the window (window.c) ---- */
 typedef struct win_event { int kind; char code[24]; char key[24]; uint32_t mods; int index, shift; char text[1024]; } win_event;
 enum { WIN_NONE = 0, WIN_KEY_DOWN, WIN_KEY_UP, WIN_FOCUS_OUT, WIN_CLOSED, WIN_CLOSE_REQUEST, WIN_QUIT, WIN_MENU_BUTTON,
-       WIN_MENU_CHOICE, WIN_DROP };
+       WIN_MENU_CHOICE, WIN_DROP, WIN_CHOSEN };
 /* A menu entry: parent is the index of the entry it hangs from (-1 the top), field the text of a field to type in. */
 typedef struct menu_item { const char *text; int parent; int disabled, ticked, separator; const char *field; const char *keys; } menu_item;
 int win_open(const char *title);
@@ -251,6 +251,9 @@ void win_close(void);
 void win_answer_quit(int agree);
 const char *win_option(const char *name);
 int win_menu(const char *title, const menu_item *items, int n);
+/* Asks for a file in the system's chooser (desktop 0.39.0): the answer comes as WIN_CHOSEN (its text the path, its index
+ * how many: 0 cancelled). -1 if there is no chooser (an older desktop, or none running), or it refused. */
+int win_choose(const char *title, const char *start, const char *types);
 int win_poll(int timeout_ms, win_event *ev, int max);
 
 /* ---- the front end's menu (menu.c) and the settings ---- */
@@ -276,6 +279,7 @@ const char *option(const char *name);  /* a setting: personalities.bbc.<name>, o
 void menu_show(machine *m);
 void menu_chosen(machine *m, int index, const char *text);
 void front_drop(machine *m, const char *paths, int shift);
+void front_chosen(machine *m, const char *paths, int count);
 
 /* ---- save states (state.c) ---- */
 int state_save(const machine *m, const char *path);
