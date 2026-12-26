@@ -454,7 +454,7 @@ describe.skipIf(!existsSync(wasmBeeb) || !existsSync(bash) || !haveGcc)("sound i
 });
 
 describe("the manifest", () => {
-  it("is a confined personality's, everyone's, starting beeb", () => {
+  it("is a confinable personality's, everyone's, starting beeb", () => {
     const m = parseManifest(readFileSync(join(here, "personality.json"), "utf8"), "bbc.json");
     if (typeof m === "string") throw new Error(m);
     expect(m.kind).toBe("confined");

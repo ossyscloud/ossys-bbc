@@ -1,8 +1,8 @@
 /* The machine's screen as one OSSys window: a canvas with a pixel surface of 640 x 512 that scales to the window (the
  * Wimp's set-fit: the shape kept, black bars, pixels crisp), raw input for the keys (key-down and key-up with the DOM's
  * code and key), the desktop's own menu (show-menu: nothing is drawn inside the BBC's screen), files dropped on it,
- * whether it can be seen (the surface's state), and the personality's settings (get-option, which a confined program
- * may ask only for its own, personalities.bbc.*). Built natively, for the tests, there is no window.
+ * whether it can be seen (the surface's state), and the personality's settings (get-option, which a program the user has
+ * confined may ask only for its own, personalities.bbc.*). Built natively, for the tests, there is no window.
  * Copyright (c) 2026, the OSSys authors. BSD-3-Clause. */
 #include "beeb.h"
 #include <stdio.h>

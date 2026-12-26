@@ -6,8 +6,9 @@
 # configure/ here, installed beside the manifest in /usr/lib/personalities/bbc).
 #
 # beeb is a plain POSIX program: no threads, no setjmp, no Asyncify (it never forks). The screen's window is OSSys's (the
-# base's packages/c: the C bindings and the desktop program's layer). It is marked as the confined personality bbc's
-# program (a custom section "ossys.confine" naming it, appended here), so the kernel holds it to the manifest's reach.
+# base's packages/c: the C bindings and the desktop program's layer). It is marked as the personality bbc's
+# program (a custom section "ossys.confine" naming it, appended here), so the kernel holds it to the manifest's reach
+# where the user has chosen to confine the personality (ADR 0138; unconfined, the default, it is a program like any other).
 #
 # No ROM is built, fetched or installed here: the user's own are looked for at run time (src/roms.c). The component's own
 # test ROM (roms/testrom.s, assembled by tools/asm6502.ts) is built into .cache/bbc for the tests, never into the image.
@@ -23,7 +24,7 @@ if ! up_to_date beeb "${srcs[@]}" "$here"/src/*.h "$here/personality.json" "$her
     || [ ! -f "$work/bin/beeb" ] || [ ! -f "$out/usr/bin/beeb" ]; then
   "$repo/toolchains/musl/ossys-cc" -O2 -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -Werror -Wl,--strip-all \
     -I"$c/include" -o "$work/bin/beeb" "${srcs[@]}" "$c/ossys.c" "$c/wimp.c" -lm
-  # Marked as the confined personality bbc's program: a custom section "ossys.confine" holding its name, appended (17
+  # Marked as the personality bbc's program: a custom section "ossys.confine" holding its name, appended (17
   # bytes: section id 0, the size 17, the name's length 13, the name, then "bbc").
   printf '\000\021\015ossys.confinebbc' >> "$work/bin/beeb"
   install -D -m 755 "$work/bin/beeb" "$out/usr/bin/beeb"

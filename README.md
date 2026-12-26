@@ -44,8 +44,9 @@ says what the folder holds and what each file is used for.
 
 Without a MOS the window shows a teletext page saying what is wanted and
 where; from a shell with no desktop `beeb` prints the same and ends with
-status 1. `!BBCMicro`'s `!Run` makes the folder first: `beeb`, being confined,
-may only read it.
+status 1. `!BBCMicro`'s `!Run` makes the folder first, so that `beeb` finds it even
+where the user has confined BBC Micro programs (Configure ▸ System, ADR 0138):
+a confined `beeb` may only read it.
 
 ## Discs
 
@@ -112,10 +113,13 @@ from there. It removes that state when it ends of itself.
 ## How it plugs in
 
 As every personality from a component: `ports/beeb/build.sh` builds
-`/usr/bin/beeb` with `ossys-cc`, marks it as the confined personality `bbc`'s
-program (the WebAssembly custom section `ossys.confine`) and installs
+`/usr/bin/beeb` with `ossys-cc`, marks it as the program of the personality
+`bbc` (the WebAssembly custom section `ossys.confine`) and installs
 `ports/beeb/personality.json` as `/usr/lib/personalities/bbc.json`. The
-manifest's `reach` gives it the Wimp, the Audio module, file locks and its
+manifest is of kind `confined`: it says how `beeb` is held if the user chooses
+to confine BBC Micro programs (Configure ▸ System, off by default, ADR 0138).
+Unconfined, as it is by default, `beeb` reaches what OSSys's own programs reach.
+Confined, its `reach` gives it the Wimp, the Audio module, file locks and its
 process, no network, `/home` read-write (its `!Boot` read-only, as every confined
 program's), `/home/!Boot/Resources/emulators/BBC` read-only and
 `/home/!Boot/Choices/emulators/BBC` read-write, `/tmp`, `/apps` and

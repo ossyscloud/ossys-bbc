@@ -103,7 +103,8 @@ void menu_show(machine *m) {
     int what = add(drives[u].loaded ? leaf(drives[u].path) : "No disc", d, A_NONE, 0);
     items[what].disabled = 1; items[what].separator = 1;
     int ins = add("Insert", d, A_INSERT, u);
-    /* (The field holds the path to insert: the folder of the disc there now, else the home folder.) */
+    /* (There is no chooser of the desktop's for a program to open a disc from the user's files (ADR 0136 says it does not
+   exist yet), so Insert takes a path typed in this field, as before, confined or not. The field holds the path to insert: the folder of the disc there now, else the home folder.) */
     static char fields[2][512];
     if (drives[u].loaded) { snprintf(fields[u], sizeof fields[u], "%s", drives[u].path); char *s = strrchr(fields[u], '/'); if (s) s[1] = 0; }
     else snprintf(fields[u], sizeof fields[u], "/home/");

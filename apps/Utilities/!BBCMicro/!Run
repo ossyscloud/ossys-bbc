@@ -1,6 +1,6 @@
 #!/bin/sh
 # !Run for BBCMicro: a BBC Micro Model B at BASIC's prompt, with the user's own ROMs. The folders beeb uses under
-# /home/!Boot are made first (beeb, being confined, may only read the ROMs folder, and may write in its Choices folder
+# /home/!Boot are made first (a beeb the user has confined may only read the ROMs folder, and may write in its Choices folder
 # but not make it), then beeb takes over.
 mkdir -p "/home/!Boot/Resources/emulators/BBC/ROMs" "/home/!Boot/Choices/emulators/BBC" 2>/dev/null
 exec /usr/bin/beeb -noboot

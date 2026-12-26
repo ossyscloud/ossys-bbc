@@ -5,7 +5,7 @@
  * written back first, so the images hold it). The picture is not kept: the next frame draws it again. A header names
  * the format and the record's size, so a state from another build is refused rather than misread.
  *
- * The resume (the owner's decision 6): OSSys never freezes a confined program (ADR 0084), but a suspended session puts
+ * The resume (the owner's decision 6): OSSys cannot freeze this program (ADR 0084: it is built with neither Asyncify nor a wait-path list), but a suspended session puts
  * /tmp back and starts the programs the Filer started again, with the same arguments (docs/checkpoint.md, way 2). So
  * each machine keeps its state in /tmp/beeb, as an instance of its arguments: at the start it takes the first slot of
  * those arguments that no running machine holds (an advisory lock held for its life), and finds there the state a
