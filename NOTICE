@@ -43,6 +43,15 @@ The 6502 test suites
     as its repository publishes it assembled (GPL-3.0), which the tests run.
 
 
+Programs' licences, by recipe
+
+The licence of what each recipe here builds, as the image carries it. The
+base's licences recipe reads this list into /usr/share/doc/SOURCES.json and
+the Source code page; a recipe missing from it stops that recipe.
+
+    beeb              BSD-3-Clause (OSSys's own); the SAA5050's character matrices from Bedstead, CC0-1.0
+
+
 OSSys's licence
 
 BSD 3-Clause License
