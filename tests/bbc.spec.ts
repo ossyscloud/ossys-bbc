@@ -42,7 +42,7 @@ test("!BBCMicro without ROMs shows the page that says which are wanted and where
   expect(await pixel(320, 500)).toBe("0,0,0");
   await screen.locator(".titlebar .close").click();
   await expect(screen).toHaveCount(0, { timeout: 20_000 });
-  // The !Run made the ROMs folder for the user to put them in (beeb itself, confined, may only read it).
+  // The !Run made the ROMs folder for the user to put them in (beeb itself, where the user confines it, may only read it: ADR 0138).
   await term.locator(".title").click();
   expect(await sh(page, term, "test -d '/home/!Boot/Resources/emulators/BBC/ROMs' && echo folder-yes")).toMatch(/folder-yes\s*$/);
 });
