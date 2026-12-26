@@ -188,7 +188,7 @@ test("Configure ▸ BBC Micro: its settings reach the machine; the desktop's men
   await page.locator('.menu > .entry[data-text="Discs"]').last().hover();
   await page.locator('.menu .entry[data-text="Drive 1"]').last().hover();
   await page.locator('.menu .entry[data-text="Insert..."]').last().click();
-  const chooser = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: /asks: Insert a disc in drive 1$/ }) });
+  const chooser = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: /\(BBC Micro\) asks for a file$/ }) });
   await expect(chooser).toBeVisible({ timeout: 20_000 });
   await item(chooser, "drop.ssd").dblclick();
   await expect(chooser).toHaveCount(0);
