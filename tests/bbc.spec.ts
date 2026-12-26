@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boot, item, openTerminal, sh, viewer } from "@ossys/test-kit/e2e";
+import { boot, item, openTerminal, pickFrom, sh, viewer } from "@ossys/test-kit/e2e";
 import { ssd } from "../ports/beeb/tools/dfsimg.ts";
 
 // The BBC Micro personality (ports/beeb) on the desktop. Without ROMs: !BBCMicro shows its window, a 640 x 512 picture
@@ -54,11 +54,8 @@ const romDir = process.env.BBC_TEST_ROMS;
 const roms = romDir ? readdirSync(romDir).map((name) => ({ name, buffer: readFileSync(join(romDir, name)) }))
   .filter((f) => WANTED.has(createHash("sha1").update(f.buffer).digest("hex"))) : [];
 
-test("with the user's ROMs: BASIC's prompt, typing, a real machine's pace, and a disc that boots and is written back", async ({ page, browserName }) => {
-  test.skip(roms.length < 3, "BBC_TEST_ROMS does not hold OS 1.20, BASIC II and an Acorn DFS");
-  test.setTimeout(300_000);
-  const term = await onDesktop(page);
-  // The ROMs, uploaded by the Filer into the folder they are looked for in.
+/** The ROMs, uploaded by the Filer into the folder they are looked for in. */
+async function uploadRoms(page: Page, term: Locator): Promise<void> {
   const folder = "/home/!Boot/Resources/emulators/BBC/ROMs";
   await sh(page, term, `mkdir -p '${folder}' && filer open '${folder}'`);
   const roms_ = viewer(page, folder);
@@ -71,6 +68,13 @@ test("with the user's ROMs: BASIC's prompt, typing, a real machine's pace, and a
   // (Counted in the folder: the names have brackets, which the viewer's item lookup takes as a pattern.)
   await term.locator(".title").click();
   await expect.poll(async () => (await sh(page, term, `ls '${folder}' | wc -l`)).trim(), { timeout: 30_000 }).toBe(String(roms.length));
+}
+
+test("with the user's ROMs: BASIC's prompt, typing, a real machine's pace, and a disc that boots and is written back", async ({ page, browserName }) => {
+  test.skip(roms.length < 3, "BBC_TEST_ROMS does not hold OS 1.20, BASIC II and an Acorn DFS");
+  test.setTimeout(300_000);
+  const term = await onDesktop(page);
+  await uploadRoms(page, term);
 
   await sh(page, term, "filer open /apps/Utilities");
   await item(viewer(page, "/apps/Utilities"), "!BBCMicro").dblclick({ timeout: 20_000 });
@@ -121,4 +125,65 @@ test("with the user's ROMs: BASIC's prompt, typing, a real machine's pace, and a
   // Written back when the machine ended: the catalogue names MINE.
   await term.locator(".title").click();
   expect(await sh(page, term, "head -c 16 /home/web.ssd | tr -c 'A-Z!' .; echo")).toMatch(/MINE/);
+});
+
+test("Configure ▸ BBC Micro: its settings reach the machine; the desktop's menu over it; a disc dropped on it", async ({ page }) => {
+  test.setTimeout(300_000);
+  const term = await onDesktop(page);
+  // The section, from the component (the manifest's desktop.configure), opened by itself.
+  await sh(page, term, "/apps/!Configure/!Run 'BBC Micro' &");
+  const form = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "BBC Micro configuration" }) });
+  await expect(form).toBeVisible({ timeout: 60_000 });
+  await expect(form.locator('select[data-name="personalities.bbc.dfs"]')).toHaveValue("The newest Acorn DFS found");
+  await expect(form.locator('select[data-name="personalities.bbc.mode"]')).toHaveValue("7");
+  await expect(form.locator('select[data-name="personalities.bbc.keys"]')).toHaveValue("By character");
+  test.skip(roms.length < 3, "BBC_TEST_ROMS does not hold OS 1.20, BASIC II and an Acorn DFS");
+  // Mode 3 at the start, by the keyboard links the machine reads from the setting.
+  await pickFrom(form.locator('select[data-name="personalities.bbc.mode"]'), "3");
+  await form.locator('button[data-name="set"]').click();
+  await expect(form).toHaveCount(0, { timeout: 20_000 });
+  await term.locator(".title").click();
+  await uploadRoms(page, term);
+  const t = (x: string) => new TextEncoder().encode(x);
+  const disc = ssd({ title: "DROP", boot: 3, files: [{ name: "!BOOT", data: t('PRINT "DROPPED"\r') }] }).subarray(0, 4 * 256);
+  await sh(page, term, `echo ${Buffer.from(disc).toString("base64")} | base64 -d > /home/drop.ssd && filer open /apps/Utilities`);
+  await item(viewer(page, "/apps/Utilities"), "!BBCMicro").dblclick({ timeout: 20_000 });
+  const screen = page.locator('.window[data-kind="canvas"]').filter({ has: page.locator(".title", { hasText: "Model B" }) });
+  await expect(screen).toBeVisible({ timeout: 60_000 });
+  const canvas = screen.locator("canvas");
+  // Mode 3's "BBC Computer 32K" is 128 pixels wide (mode 7's 256): ink at its start on the second row, none past it.
+  const inkIn = (x0: number, x1: number, y0: number, y1: number) => canvas.evaluate((c, r) => {
+    const d = (c as HTMLCanvasElement).getContext("2d")!.getImageData(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0).data;
+    for (let i = 0; i < d.length; i += 4) if (d[i]! + d[i + 1]! + d[i + 2]! > 384) return true;
+    return false;
+  }, { x0, x1, y0, y1 });
+  await expect.poll(() => inkIn(0, 40, 20, 40), { timeout: 60_000 }).toBe(true);
+  expect(await inkIn(180, 250, 20, 40)).toBe(false);
+  // The menu: the desktop's, on the menu button over the window.
+  await canvas.click({ button: "right" });
+  const menu = page.locator(".menu").last();
+  await expect(menu.locator(":scope > .entry")).toHaveText(["Break", "Shift-Break (boot)", "Ctrl-Break (hard reset)", "Pause", "Discs", "Speed", "Keys", "ROMs", "State", "Mute", "Screenshot", "Quit"].map((e) => new RegExp(`^${e.replace(/[()]/g, "\\$&")}`)));
+  await menu.locator(':scope > .entry[data-text="Pause"]').click();
+  await expect(screen.locator(".title")).toHaveText(/Model B \(paused\)/, { timeout: 20_000 });
+  await canvas.click({ button: "right" });
+  await page.locator('.menu > .entry[data-text="Pause"]').last().click();
+  await expect(screen.locator(".title")).toHaveText(/^Model B( \(BBC Micro\))?$/, { timeout: 20_000 });
+  // A disc dragged from a viewer onto the machine goes in drive 0.
+  await term.locator(".title").click();
+  await sh(page, term, "filer open /home");
+  // (Onto a part of the canvas the viewer does not cover.)
+  const at = await canvas.evaluate((c) => {
+    const r = c.getBoundingClientRect();
+    for (let y = 0.9; y > 0.05; y -= 0.1) for (let x = 0.1; x < 0.95; x += 0.1) {
+      const px = r.left + r.width * x, py = r.top + r.height * y;
+      if (document.elementFromPoint(px, py) === c) return { x: px - r.left, y: py - r.top };
+    }
+    return null;
+  });
+  expect(at).not.toBeNull();
+  await item(viewer(page, "/home"), "drop.ssd").dragTo(canvas, { targetPosition: at!, force: true });
+  await expect(screen.locator(".title")).toHaveText(/drop\.ssd in drive 0/, { timeout: 20_000 });
+  await canvas.click({ button: "right", position: at!, force: true });
+  await page.locator('.menu > .entry[data-text="Quit"]').last().click();
+  await expect(screen).toHaveCount(0, { timeout: 20_000 });
 });

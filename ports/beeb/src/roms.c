@@ -15,6 +15,8 @@
 
 /* Where the user's ROMs are looked for unless something names another folder: the owner's decision 3. */
 const char *const ROMS_DEFAULT_DIR = "/home/!Boot/Resources/emulators/BBC/ROMs";
+/* The disc filing system the user chose, by its name in the table ("" or NULL: the rule below). */
+const char *roms_dfs_wanted;
 
 /* The table. `rank` orders the filing systems for the 8271: the machine is fitted with one, the highest ranked found
  * (Acorn's newest), and the others found are listed and left out, as a real machine has one disc filing system ROM.
@@ -29,7 +31,7 @@ static const struct { const char *sha1; int kind; int supported; const char *nam
   { "6df3552d5426f3a4625b9a0c7829bdba03f05e84", ROMK_DFS, 1, "DFS 0.98", 30 },
   { "161f585dc45665ea77433c84afd2f95049f7f5a0", ROMK_DFS, 1, "DNFS 1.00", 40 },
   { "7e3c536baeae84d6498a14e8405319e01ee78232", ROMK_DFS, 1, "DNFS 1.20", 50 },
-  /* Not in MAME's table, each known by its own header and strings, its hash the owner's copy's (27 Dec 2026):
+  /* Not in MAME's table, each known by its own header and strings, its hash the owner's copy's (26 Dec 2026):
    * DNFS 1.20 with NFS 3.60 (title "DFS,NET"; "DFS 1.20" and "NFS 3.60" within), another build of the DNFS above;
    * Acorn's DFS 0.9H, an 8K build of 0.90's line ("DFS", "0.9H"). Both drive the 8271 at &FE80 to &FE84. */
   { "5c1fc9363b23d5e798477ee0017045c3417c71a1", ROMK_DFS, 1, "DNFS 1.20 (NFS 3.60)", 50 },
@@ -158,6 +160,9 @@ int roms_scan(rom_set *s, const char *dir) {
     /* Of the filing systems for the 8271, the one ranked highest (the first by name of equals). */
     if (s->f[i].kind == ROMK_DFS && (s->dfs < 0 || s->f[i].rank > s->f[s->dfs].rank)) s->dfs = i;
   }
+  /* Unless the user chose one of those found (Configure ▸ BBC Micro): it is fitted in its place. */
+  if (roms_dfs_wanted && *roms_dfs_wanted)
+    for (int i = 0; i < s->n; i++) if (s->f[i].kind == ROMK_DFS && !strcmp(s->f[i].name, roms_dfs_wanted)) { s->dfs = i; break; }
   /* The slots: BASIC in 15, the disc filing system in 14, other sideways ROMs from 13 down; the rest none (-1). */
   int slot = 13;
   for (int i = 0; i < s->n; i++) {

@@ -11,6 +11,8 @@
  *   peek <addr> <n>     print n bytes of memory from addr (hexadecimal)
  *   clock               print the emulated time in centiseconds and the frames begun
  *   video               print the addressable latch, the ULA's control register and the CRTC's registers
+ *   savestate <file>    save the machine's state; loadstate <file> load one
+ *   die                 write this instance's state (-statedir) and end at once, as a suspended session leaves it
  *   quit                end the run
  * Blank lines and lines starting with # are skipped.
  * Copyright (c) 2026, the OSSys authors. BSD-3-Clause. */
@@ -18,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 void print_screen(machine *m);
 
@@ -101,6 +104,9 @@ int script_frame(machine *m, long frame) {
       for (int i = 0; i < 16; i++) printf(" %02x", m->vid.reg[i]);
       printf("\n");
     }
+    else if (IS("savestate")) printf("savestate %d\n", state_save(m, arg ? arg : ""));
+    else if (IS("loadstate")) { keys_release_all(m); printf("loadstate %d\n", state_load(m, arg ? arg : "")); }
+    else if (IS("die")) { if (instance_state()) state_save(m, instance_state()); fflush(stdout); _exit(0); }
     else if (IS("quit")) return 1;
     else { fprintf(stderr, "beeb: script: %s?\n", l); return 1; }
 #undef IS

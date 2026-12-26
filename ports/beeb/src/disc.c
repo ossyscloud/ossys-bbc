@@ -4,7 +4,7 @@
  * its geometry (as most are: written only to the last sector used) reads as zeros beyond its end, and grows only if a
  * sector past it is written.
  *
- * Writes (the owner's decision 5, 27 Dec 2026): DISC_WRITES below says where they go. Written through, they reach the
+ * Writes (the owner's decision 5, 26 Dec 2026): DISC_WRITES below says where they go. Written through, they reach the
  * image itself when its folder may be written (beeb's reach: /home, /tmp): two seconds of the machine's time after the
  * last write, at an eject and at the end, a new file is written beside it, synced, and renamed over it, so that the
  * image is never half written. An image that may not be written (in /apps, on a read-only volume) keeps its changes
@@ -117,7 +117,29 @@ int disc_flush(int unit) {
     fprintf(stderr, "beeb: %s: could not be written (%s); the changes are kept while the machine runs\n", d->target, strerror(errno));
     return -1;
   }
+  if (strcmp(d->target, d->path)) {
+    /* (Beside a copy kept apart, the original's path, by which the menu names it.) */
+    char name[600];
+    snprintf(name, sizeof name, "%s.name", d->target);
+    write_file(name, (const uint8_t *)d->path, strlen(d->path));
+  }
   return 0;
+}
+
+int disc_forget(const char *copy) {
+  char name[600];
+  snprintf(name, sizeof name, "%s.name", copy);
+  unlink(name);
+  int r = unlink(copy);
+  for (int u = 0; u < 2; u++) {
+    drive *d = &drives[u];
+    if (!d->loaded || strcmp(d->target, copy)) continue;
+    char path[512];
+    snprintf(path, sizeof path, "%s", d->path);
+    d->dirty = 0;
+    disc_insert(u, path, d->protect);
+  }
+  return r;
 }
 
 void disc_eject(int unit) {

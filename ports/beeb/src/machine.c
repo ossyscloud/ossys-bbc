@@ -94,6 +94,8 @@ void machine_via_port_out(machine *m, int which, int port, uint8_t value) {
   uint8_t old = m->latch;
   if (value & 8) m->latch |= (uint8_t)(1 << bit); else m->latch &= (uint8_t)~(1 << bit);
   if ((old ^ m->latch) & 8) key_interrupt(m);
+  /* Bit 0 is the sound chip's write enable, active low: as it falls, the chip takes the byte on the slow data bus. */
+  if ((old & 1) && !(m->latch & 1)) psg_write(&m->psg, m->sysa_out, m->now);
 }
 
 void machine_vsync(machine *m, int active) {
@@ -234,6 +236,7 @@ void machine_power_on(machine *m) {
   video_reset(&m->vid);
   m->adc_status = 0x40; m->adc_due = NEVER;
   fdc_reset(&m->fdc);
+  psg_reset(&m->psg);
   machine_page_roms(m);
   machine_due(m);
   m->cpu = (cpu6502){ .s = 0xfd, .p = FLAG_I | FLAG_U, .variant = CPU_NMOS, .reset = 1 };
@@ -244,6 +247,7 @@ void machine_break(machine *m) { m->cpu.reset = 1; }
 void machine_run(machine *m, uint64_t until) {
   while (m->now < until && m->test_exit < 0) machine_step(&m->cpu);
   video_catchup(&m->vid, m->now);
+  psg_catchup(&m->psg, m->now);
   machine_due(m);
 }
 

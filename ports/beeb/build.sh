@@ -2,7 +2,8 @@
 # The BBC Micro personality: the beeb program (src/ here), built with ossys-cc, and its manifest. Installed as
 # /usr/bin/beeb and /usr/lib/personalities/bbc.json (personality.json beside this file), which is all the base needs to
 # know of it: the Personalities module reads every manifest in that directory, so the files the manifest recognises are
-# started by the program it names, and Configure ▸ System lists it.
+# started by the program it names, and Configure ▸ System lists it (and shows Configure ▸ BBC Micro, the section in
+# configure/ here, installed beside the manifest in /usr/lib/personalities/bbc).
 #
 # beeb is a plain POSIX program: no threads, no setjmp, no Asyncify (it never forks). The screen's window is OSSys's (the
 # base's packages/c: the C bindings and the desktop program's layer). It is marked as the confined personality bbc's
@@ -18,7 +19,7 @@ mkdir -p "$work/bin"
 srcs=("$here"/src/*.c)
 c="$repo/packages/c"
 
-if ! up_to_date beeb "${srcs[@]}" "$here"/src/*.h "$here/personality.json" "$c/ossys.c" "$c/wimp.c" "$c/include/ossys.h" "$c"/include/ossys/*.h \
+if ! up_to_date beeb "${srcs[@]}" "$here"/src/*.h "$here/personality.json" "$here"/configure/* "$c/ossys.c" "$c/wimp.c" "$c/include/ossys.h" "$c"/include/ossys/*.h \
     || [ ! -f "$work/bin/beeb" ] || [ ! -f "$out/usr/bin/beeb" ]; then
   "$repo/toolchains/musl/ossys-cc" -O2 -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -Werror -Wl,--strip-all \
     -I"$c/include" -o "$work/bin/beeb" "${srcs[@]}" "$c/ossys.c" "$c/wimp.c" -lm
@@ -27,6 +28,8 @@ if ! up_to_date beeb "${srcs[@]}" "$here"/src/*.h "$here/personality.json" "$c/o
   printf '\000\021\015ossys.confinebbc' >> "$work/bin/beeb"
   install -D -m 755 "$work/bin/beeb" "$out/usr/bin/beeb"
   install -D -m 644 "$here/personality.json" "$out/usr/lib/personalities/bbc.json"
+  # Configure ▸ BBC Micro, the section the manifest names (desktop.configure), and its picture.
+  install -D -m 644 -t "$out/usr/lib/personalities/bbc" "$here/configure/Configure.json" "$here/configure/personality_bbc.svg"
   mark_built beeb
   echo "port: beeb -> $out/usr/bin/beeb"
 fi

@@ -119,6 +119,33 @@ uint8_t fdc_read(fdc *f, int reg);
 void fdc_write(fdc *f, int reg, uint8_t val);
 void fdc_event(fdc *f, uint64_t now);
 
+/* ---- the SN76489 sound chip (sn76489.c) and the computer's sound device (audio.c) ---- */
+#define SOUND_RATE 31250             /* a sample every 64 processor cycles, the mean of 8 of the chip's 250 kHz ticks */
+#define SOUND_FRAME (SOUND_RATE / 50)  /* 625 samples a 20 ms frame */
+#define PSG_BUF (SOUND_FRAME * 8)
+typedef struct psg {
+  uint16_t tone[3];                  /* the dividers */
+  uint8_t vol[4];                    /* the attenuators (15 off) */
+  uint8_t noise, latched;            /* the noise control; the register the last latch byte named */
+  uint16_t count[4];                 /* the counters */
+  uint8_t out[4], noise_flip;        /* each channel's output; the noise counter's own half */
+  uint16_t lfsr;
+  uint64_t at;                       /* the processor cycle it has run to */
+  uint32_t acc; int nacc;            /* the sample being made */
+  int64_t hp; int32_t last;          /* the high-pass filter */
+  int nbuf;
+  int16_t buf[PSG_BUF];              /* samples made and not yet taken */
+} psg;
+void psg_reset(psg *p);
+void psg_catchup(psg *p, uint64_t now);
+void psg_write(psg *p, uint8_t b, uint64_t now);
+int psg_take(psg *p, int16_t *out, int max);
+
+int audio_open(void);                /* /dev/dsp at SOUND_RATE, one channel, 16 bits, a small buffer: 0, or -1 */
+int audio_write(const int16_t *s, int n);   /* waits while the device holds as much as it is let hold */
+void audio_hush(void);               /* what is buffered played out, so that stopping is no underrun */
+void audio_close(void);
+
 /* ---- the machine (machine.c) ---- */
 enum { ROM_EMPTY = 0, ROM_ROM, ROM_RAM };
 
@@ -136,6 +163,7 @@ typedef struct machine {
   via sysvia, uservia;
   video vid;
   fdc fdc;
+  psg psg;
   /* The keyboard matrix: keys[row * 16 + column], each a count of the reasons it is held. */
   uint8_t keys[128];
   uint8_t links;                     /* the keyboard links (row 0, columns 2 to 9) */
@@ -183,6 +211,7 @@ typedef struct rom_set {
   int mos, basic, dfs;               /* indexes into f of those chosen, or -1 */
 } rom_set;
 extern const char *const ROMS_DEFAULT_DIR;
+extern const char *roms_dfs_wanted;
 int roms_scan(rom_set *s, const char *dir);
 const char *roms_dir(const char *given);
 int roms_load(machine *m, const rom_set *s);
@@ -208,12 +237,51 @@ int cputest_run(const char *file);
 int cputest_dormann(const char *file);
 
 /* ---- the window (window.c) ---- */
-typedef struct win_event { int kind; char code[24]; char key[24]; uint32_t mods; } win_event;
-enum { WIN_NONE = 0, WIN_KEY_DOWN, WIN_KEY_UP, WIN_FOCUS_OUT, WIN_CLOSED };
+typedef struct win_event { int kind; char code[24]; char key[24]; uint32_t mods; int index, shift; char text[1024]; } win_event;
+enum { WIN_NONE = 0, WIN_KEY_DOWN, WIN_KEY_UP, WIN_FOCUS_OUT, WIN_CLOSED, WIN_CLOSE_REQUEST, WIN_QUIT, WIN_MENU_BUTTON,
+       WIN_MENU_CHOICE, WIN_DROP };
+/* A menu entry: parent is the index of the entry it hangs from (-1 the top), field the text of a field to type in. */
+typedef struct menu_item { const char *text; int parent; int disabled, ticked, separator; const char *field; const char *keys; } menu_item;
 int win_open(const char *title);
 int win_is_open(void);
+int win_hidden(void);                /* the window cannot be seen (covered by nothing: iconised, another workspace, the tab hidden) */
 void win_present(const uint32_t *fb);
 void win_set_title(const char *title);
+void win_close(void);
+void win_answer_quit(int agree);
+const char *win_option(const char *name);
+int win_menu(const char *title, const menu_item *items, int n);
 int win_poll(int timeout_ms, win_event *ev, int max);
+
+/* ---- the front end's menu (menu.c) and the settings ---- */
+typedef struct front {
+  int paused;                        /* Pause chosen */
+  int hidden;                        /* the window out of sight (paused as well) */
+  int fast;                          /* as fast as it will go */
+  int muted;
+  int keymode;                       /* KEYS_LOGICAL or KEYS_POSITIONAL */
+  int quit;                          /* Quit chosen, or the window closed */
+  int ctrl;                          /* the computer's Ctrl held, as the keys so far say */
+  long frame;                        /* frames run */
+  char message[128];                 /* a note shown in the title for a while (a screenshot's name) */
+  long message_until;
+  rom_set *roms;
+} front_t;
+extern front_t front;
+void front_hold(machine *m, int key, int frames);   /* a BBC key held down for so many frames */
+void front_tick(machine *m);
+void front_title(void);
+int disc_forget(const char *copy);   /* a copy kept apart removed (and any drive using it given the original again) */
+const char *option(const char *name);  /* a setting: personalities.bbc.<name>, or -opt name=value (the tests) */
+void menu_show(machine *m);
+void menu_chosen(machine *m, int index, const char *text);
+void front_drop(machine *m, const char *paths, int shift);
+
+/* ---- save states (state.c) ---- */
+int state_save(const machine *m, const char *path);
+int state_load(machine *m, const char *path);
+int instance_claim(const char *dir, int argc, char **argv);   /* 1 if a state was left by this instance */
+const char *instance_state(void);
+void instance_end(void);
 
 #endif

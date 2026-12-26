@@ -10,18 +10,19 @@ character rounding.
 Optional: an image built without it simply has no BBC Micro. It builds on the
 base and names nothing of it but the C bindings (`packages/c`).
 
-## What is built (27 Dec 2026)
+## What is built (26 Dec 2026)
 
 The plan has eleven stages for the Model B. Built: stage 1 (the 6502, the
 scheduler, the assembler, the component), stage 2 (the machine to BASIC's
 prompt from the user's ROMs: memory map, paged ROMs, VIAs, keyboard, CRTC and
 ULA in modes 0 to 6, mode 7, the window, the ROM search and the ROMs-needed
-page, the manifest, `!BBCMicro`), tried on Acorn's MOS 1.20, and stage 3
-(discs: the 8271 by NMI, Acorn's DFS, `.ssd` and `.dsd` images, recognised by
-the Filer and booted as Shift-Break boots them, written back). Not yet: sound,
-the menu, drops into a running machine, zips, Configure ▸ BBC Micro, joysticks,
-printing, save states and the resume after Suspend, tapes, the image as a
-folder, the Master 128 and the Tube.
+page, the manifest, `!BBCMicro`), tried on Acorn's MOS 1.20, stage 3 (discs:
+the 8271 by NMI, Acorn's DFS, `.ssd` and `.dsd` images, recognised by the
+Filer and booted as Shift-Break boots them, written back), then the sound
+chip, the desktop's menu with discs dropped into a running machine,
+Configure ▸ BBC Micro, and save states with the resume after Suspend. Not
+yet: zips, joysticks, printing, tapes, the image as a folder, the Master 128
+and the Tube.
 
 ## ROMs
 
@@ -69,20 +70,61 @@ BBC's Shift held or let go for that keystroke. f0 is F10, Copy is End, Shift
 Lock is Alt-Caps Lock, Break is Pause or Alt-B (with Shift, a boot; with Ctrl,
 a hard reset).
 
+## Sound
+
+The SN76489 (`ports/beeb/src/sn76489.c`), written through the system VIA as
+the MOS writes it, at 31250 samples a second, goes to `/dev/dsp`
+(`src/audio.c`) with a small buffer; its writes pace the machine. Silence is
+written while nothing sounds, so the device never runs dry. `-nosound` leaves
+it out; `-wav <file>` writes the samples (16-bit, one channel) to a file.
+
+## The menu
+
+The desktop's menu, on the menu button over the window or the Menu key:
+Break, Shift-Break, Ctrl-Break; Pause; Discs (each drive's disc, Insert by
+path, Eject, Write-protect, and the changes kept apart, each forgotten by
+choosing it); Speed (real, or as fast as it will go); Keys (by character or
+by position, and Ctrl-N, Ctrl-T and Ctrl-W, which the browser keeps); ROMs
+(what each file in the folder is for); State (save and load); Mute;
+Screenshot (`~/BBC/Screenshots`); Quit. A disc image dropped on the window
+goes in drive 0 (drive 1 with Shift). The machine stops while its window
+cannot be seen. The desktop's own keys are left to it (`TAKE_DESKTOP_KEYS` in
+`src/window.c`); Ctrl-F2 reaches the BBC as Ctrl-f2.
+
+## Configure
+
+`ports/beeb/configure/Configure.json` is Configure ▸ BBC Micro: the disc
+filing system when the folder holds several, the keyboard links (the mode at
+the start, and Break or Shift-Break to boot), keys by character or position,
+and the ROMs folder. They are kept as `personalities.bbc.*` in
+`/home/!Boot/Choices/Boot.json`; `beeb -opt name=value` gives one from a
+shell.
+
+## States and Suspend
+
+Save state and Load state keep one state for each disc in
+`/home/!Boot/Choices/emulators/BBC/States`; `beeb -state <file>` starts from
+one. A machine also keeps its state in `/tmp/beeb`, under its arguments,
+every five seconds and when its window goes out of sight; after a suspended
+session the Filer starts it again with the same arguments and it carries on
+from there. It removes that state when it ends of itself.
+
 ## How it plugs in
 
 As every personality from a component: `ports/beeb/build.sh` builds
 `/usr/bin/beeb` with `ossys-cc`, marks it as the confined personality `bbc`'s
 program (the WebAssembly custom section `ossys.confine`) and installs
 `ports/beeb/personality.json` as `/usr/lib/personalities/bbc.json`. The
-manifest's `reach` gives it the Wimp, the Audio module and its process, no
-network, `/home` read-write (its `!Boot` read-only, as every confined
+manifest's `reach` gives it the Wimp, the Audio module, file locks and its
+process, no network, `/home` read-write (its `!Boot` read-only, as every confined
 program's), `/home/!Boot/Resources/emulators/BBC` read-only and
 `/home/!Boot/Choices/emulators/BBC` read-write, `/tmp`, `/apps` and
 `/host/dropped`. It recognises `.ssd` and `.dsd` files, started as
 `beeb -boot <image>`. Its `desktop` gives the label "BBC Micro" (its windows
 are marked so), the start `/apps/Utilities/!BBCMicro/!Boot` (its sprites) and
-the extensions drawn with its own sprites (`bbc_file_ssd`, `bbc_file_dsd`).
+the extensions drawn with its own sprites (`bbc_file_ssd`, `bbc_file_dsd`),
+and `configure` names its Configure section, installed in
+`/usr/lib/personalities/bbc`.
 
 ## Tests
 
@@ -94,14 +136,20 @@ never copied), both fetched into `.cache/bbc/cputests` by
 test ROM (`ports/beeb/roms/testrom.s`, ours), which sets modes 0 to 7, reads
 the keyboard, counts both VIAs' timer interrupts and drives the 8271 by NMI on
 a disc the test makes, reporting through a debug port only `beeb -test` has,
-its frames compared by their hashes; the ROMs-needed page; the manifest.
+its frames compared by their hashes; the sound chip's pitch and level, from
+a ROM of the test's own; a state saved and carried on from exactly, and the
+resume; the ROMs-needed page; the manifest.
 `beeb -script <file>` drives the machine for the tests (`src/script.c`).
 `BBC_TEST_ROMS=<dir>` (a directory outside the tree holding the user's own
 ROMs) adds MOS 1.20's boot, keyboard, clocks and VIAs, a BASIC program's
 picture by its hash, and, with each DFS found there, a disc booted, listed,
-saved to and written back. `tests/bbc.spec.ts` opens `!BBCMicro` on the
+saved to and written back, the start's beep and SOUND's pitch, the links,
+and the disc filing system chosen. In OSSys (once `pnpm ports beeb` has
+built it) the sound reaches the Audio module at its pitch with no underrun.
+`tests/bbc.spec.ts` opens `!BBCMicro` on the
 desktop and checks its page; with `BBC_TEST_ROMS`, it uploads the ROMs,
-types at the prompt, checks the machine's pace, and boots a disc by a
-double-click.
+types at the prompt, checks the machine's pace, boots a disc by a
+double-click, and opens Configure ▸ BBC Micro, the menu, and a disc dropped
+on a machine.
 
 Licence: BSD-3-Clause. NOTICE says what in it comes from others' work.

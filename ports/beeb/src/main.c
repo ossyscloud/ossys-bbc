@@ -1,6 +1,6 @@
 /* beeb: a BBC Micro Model B in a window, with the user's own ROMs.
  *
- *   beeb [-noboot|-boot] [-roms <dir>] [-wp] [-drive1 <image>] [image]
+ *   beeb [-noboot|-boot] [-roms <dir>] [-wp] [-drive1 <image>] [-state <file>] [-opt <name>=<value>] [image]
  *
  * The ROMs are looked for in the folder -roms names, else BBC_ROMS, else ROMS_DEFAULT_DIR (roms.c), and known by their
  * contents. Without a MOS the window shows a teletext page saying what is wanted and where to put it; from a shell
@@ -8,6 +8,12 @@
  * clock; it ends when its window is closed. An image (.ssd or .dsd) goes in drive 0 (a .dsd's second side is drive 2),
  * and -drive1 puts one in drive 1; with -boot (the default when an image is given) the machine starts with Shift held,
  * as Shift-Break, so the DFS boots the disc by its catalogue's option; -wp puts the images in write-protected.
+ *
+ * The sound goes to /dev/dsp (audio.c), whose small buffer paces the machine; without it the clock does. The menu,
+ * drops and the title are menu.c's. The settings are Configure ▸ BBC Micro's (personalities.bbc.*: dfs, roms, mode,
+ * boot, keys), read at the start; -opt name=value gives one in their place. The machine pauses, silent, while its
+ * window cannot be seen. -state starts from a state saved by the menu's Save state; a machine keeps its own state in
+ * /tmp/beeb and comes back from it when started again after a suspended session (state.c).
  *
  * For the tests (built natively, with no window, or in OSSys):
  *   -mos <file>       a 16K MOS of the test's own in place of the user's ROMs (nothing else is loaded)
@@ -21,6 +27,9 @@
  *   -screen           at the end, print the text of a mode 7 screen
  *   -script <file>    do what the file says, frame by frame (script.c)
  *   -apart <dir>      keep the changes to discs that cannot be written in dir, not the usual place (disc.c)
+ *   -sound, -nosound  the sound to /dev/dsp with no window (paced by it), or not even with one
+ *   -wav <file>       the samples made, 16-bit mono at 31250 a second, written raw to the file
+ *   -statedir <dir>   keep this instance's state in dir (with no window, which otherwise keeps none)
  *   --cputest <file>, --dormann <file>   the 6502 test suites (cputest.c)
  *   --sha1 <file>     the SHA-1 of a file, as the ROM table uses
  *   -list             say what the ROMs folder holds and what the machine would be fitted with, then end
@@ -30,6 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 static machine M;
 
@@ -40,7 +50,7 @@ static int64_t now_ms(void) {
 }
 
 static void usage(void) {
-  fprintf(stderr, "usage: beeb [-noboot|-boot] [-roms <dir>] [-wp] [-drive1 <image>] [image], or beeb -list [-roms <dir>]\n");
+  fprintf(stderr, "usage: beeb [-noboot|-boot] [-roms <dir>] [-wp] [-drive1 <image>] [-state <file>] [-opt <name>=<value>] [image], or beeb -list [-roms <dir>]\n");
 }
 
 /* ---- the page shown when the ROMs are not there ---- */
@@ -126,23 +136,85 @@ void print_screen(machine *m) {
   }
 }
 
-static void handle(machine *m, const win_event *e, int nev, int keymode, int *closed) {
+/* ---- the settings ---- */
+
+/* -opt name=value, for the tests and for a shell: in place of what Configure ▸ BBC Micro set. */
+static const char *opts[16];
+static int nopts;
+
+const char *option(const char *name) {
+  size_t len = strlen(name);
+  for (int i = nopts - 1; i >= 0; i--) if (!strncmp(opts[i], name, len) && opts[i][len] == '=') return opts[i] + len + 1;
+  char full[128];
+  snprintf(full, sizeof full, "personalities.bbc.%s", name);
+  return win_option(full);
+}
+
+/* The keyboard links (row 0, columns 2 to 9; a link fitted reads as a key held): the mode at the start in the low three
+ * bits, as OSBYTE 255 reads them inverted, and bit 3 fitted to make Break boot a disc rather than Shift-Break. */
+static uint8_t links_from(const char *mode, const char *boot) {
+  int md = *mode >= '0' && *mode <= '7' && !mode[1] ? *mode - '0' : 7;
+  return (uint8_t)((~md & 7) | (!strcmp(boot, "break") ? 8 : 0));
+}
+
+/* ---- the window's loop ---- */
+
+static int sound;                    /* the sound goes to /dev/dsp, which paces the machine */
+static int hushed;                   /* what was buffered has been dropped, and nothing written since */
+static int64_t saved_at;             /* when the instance's state was last written */
+
+static void save_instance(machine *m) {
+  const char *s = instance_state();
+  if (s) { state_save(m, s); saved_at = now_ms(); }
+}
+
+static void handle(machine *m, const win_event *e, int nev) {
   for (int i = 0; i < nev; i++) {
     switch (e[i].kind) {
     case WIN_KEY_DOWN:
+      if (!strcmp(e[i].code, "ControlLeft") || !strcmp(e[i].code, "ControlRight")) front.ctrl = 1;
+      if (!strcmp(e[i].code, "ContextMenu")) { menu_show(m); break; }
       if (keys_break(e[i].code, e[i].key, e[i].mods)) machine_break(m);
-      else keys_down(m, e[i].code, e[i].key, e[i].mods, keymode);
+      else keys_down(m, e[i].code, e[i].key, e[i].mods, front.keymode);
       break;
-    case WIN_KEY_UP: keys_up(m, e[i].code); break;
-    case WIN_FOCUS_OUT: keys_release_all(m); break;
-    case WIN_CLOSED: *closed = 1; break;
+    case WIN_KEY_UP:
+      if (!strcmp(e[i].code, "ControlLeft") || !strcmp(e[i].code, "ControlRight")) front.ctrl = 0;
+      keys_up(m, e[i].code);
+      break;
+    case WIN_FOCUS_OUT: keys_release_all(m); front.ctrl = 0; save_instance(m); break;
+    case WIN_CLOSED: front.quit = 1; break;
+    case WIN_CLOSE_REQUEST:
+      /* Ctrl-F2 is the desktop's (it closes the window): asked so with Ctrl held, it is the BBC's Ctrl-f2. */
+      if (front.ctrl) front_hold(m, 0x72, 3);
+      else front.quit = 1;
+      break;
+    case WIN_QUIT:
+      /* The session is ending (a suspend among the reasons): the state kept for the machine to come back with. */
+      save_instance(m);
+      win_answer_quit(1);
+      front.quit = 2;
+      break;
+    case WIN_MENU_BUTTON: menu_show(m); break;
+    case WIN_MENU_CHOICE: menu_chosen(m, e[i].index, e[i].text); break;
+    case WIN_DROP: front_drop(m, e[i].text, e[i].shift); break;
     }
   }
 }
 
+/* Takes what the window has for the machine, waiting up to timeout_ms for something; 0 once the machine is to end. */
+static int pump(machine *m, int timeout_ms) {
+  win_event ev[32];
+  int n = win_poll(timeout_ms, ev, 32);
+  handle(m, ev, n);
+  return !front.quit && win_is_open();
+}
+
+static void hush(void) { if (sound && !hushed) { audio_hush(); hushed = 1; } }
+
 int main(int argc, char **argv) {
   const char *roms_arg = NULL, *mos = NULL, *shot = NULL, *image = NULL, *type = NULL, *script = NULL, *image1 = NULL;
-  int screen = 0, boot = -1, protect = 0, list = 0;
+  const char *wav = NULL, *state = NULL, *statedir = NULL;
+  int screen = 0, boot = -1, protect = 0, list = 0, want_sound = 0, nosound = 0;
   const char *rom_arg[16] = { 0 };
   int test = 0, hold[8], nhold = 0;
   long frames = -1;
@@ -181,6 +253,12 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "-list")) list = 1;
     else if (!strcmp(a, "-drive1") && next) { image1 = next; i++; }
     else if (!strcmp(a, "-apart") && next) { discs_apart_dir = next; i++; }
+    else if (!strcmp(a, "-opt") && next) { if (nopts < 16 && strchr(next, '=')) opts[nopts++] = next; i++; }
+    else if (!strcmp(a, "-sound")) want_sound = 1;
+    else if (!strcmp(a, "-nosound")) nosound = 1;
+    else if (!strcmp(a, "-wav") && next) { wav = next; i++; }
+    else if (!strcmp(a, "-state") && next) { state = next; i++; }
+    else if (!strcmp(a, "-statedir") && next) { statedir = next; i++; }
     else if (a[0] == '-') { usage(); return 2; }
     else image = a;
   }
@@ -190,7 +268,7 @@ int main(int argc, char **argv) {
   m->test_port = test;
   m->shot = shot;
 
-  rom_set set;
+  static rom_set set;
   memset(&set, 0, sizeof set);
   int have_mos;
   if (mos) {
@@ -198,9 +276,13 @@ int main(int argc, char **argv) {
     have_mos = !load_file(mos, m->mos, sizeof m->mos, &n) && n == sizeof m->mos;
     if (!have_mos) { fprintf(stderr, "beeb: %s: not a 16K MOS\n", mos); return 2; }
   } else {
-    roms_scan(&set, roms_dir(roms_arg));
+    /* The folder: -roms, else BBC_ROMS, else the one Configure names, else the usual place. */
+    const char *env = getenv("BBC_ROMS");
+    roms_dfs_wanted = option("dfs");
+    roms_scan(&set, roms_dir(roms_arg ? roms_arg : env && *env ? env : option("roms")));
     if (list) { roms_list(&set, stdout); return 0; }
     have_mos = set.mos >= 0 && !roms_load(m, &set);
+    front.roms = &set;
   }
   for (int slot = 0; slot < 16; slot++) {
     if (!rom_arg[slot]) continue;
@@ -227,12 +309,8 @@ int main(int argc, char **argv) {
     roms_page(&p, &set);
     teletext_page(m->fb, p.b, 1);
     win_present(m->fb);
-    for (;;) {
-      win_event ev[16];
-      int closed = 0, n = win_poll(1000, ev, 16);
-      for (int i = 0; i < n; i++) if (ev[i].kind == WIN_CLOSED) closed = 1;
-      if (closed || !win_is_open()) return 0;
-    }
+    while (pump(m, 1000)) {}
+    return 0;
   }
   if (image && disc_insert(0, image, protect)) image = NULL;
   if (image1) disc_insert(1, image1, protect);
@@ -243,13 +321,45 @@ int main(int argc, char **argv) {
   if (script && script_load(script)) { perror(script); return 2; }
   if (!windowed && frames < 0 && !test && !script) { fprintf(stderr, "beeb: there is no desktop to show the machine on\n"); return 1; }
 
+  /* The settings (Configure ▸ BBC Micro): the keyboard links, and keys by character or by position. */
+  m->links = links_from(option("mode"), option("boot"));
+  front.keymode = !strcmp(option("keys"), "position") ? KEYS_POSITIONAL : KEYS_LOGICAL;
   machine_power_on(m);
   for (int i = 0; i < nhold; i++) machine_key(m, hold[i], 1);
+  /* A state to start from: one named, or the one this machine left when its session was suspended. */
+  int resumed = 0;
+  if (windowed || statedir) {
+    if (instance_claim(statedir ? statedir : "/tmp/beeb", argc, argv) && state_load(m, instance_state()) == 0) resumed = 1;
+  }
+  if (state && !resumed) {
+    if (state_load(m, state)) { fprintf(stderr, "beeb: %s: not a state this beeb can load\n", state); return 2; }
+    resumed = 1;
+  }
   /* Shift-Break: Shift held from the start until the MOS has looked (0.6 seconds), as a person holds it. */
-  if (boot) machine_key(m, 0x00, 1);
-  int64_t deadline = now_ms();
+  if (boot && !resumed) front_hold(m, 0x00, 30);
+  if ((windowed || want_sound) && !nosound) sound = audio_open() == 0;
+  FILE *wavf = wav ? fopen(wav, "wb") : NULL;
+  static int16_t samples[PSG_BUF];
+  int64_t deadline = now_ms(), shown_at = 0;
+  saved_at = now_ms();
   size_t typed = 0;
+  int was_stopped = 0;
+  front_title();
   for (long f = 0; frames < 0 || f < frames; f++) {
+    if (windowed) {
+      /* Paused, or out of sight (the window iconised, on another workspace, the tab hidden): nothing runs, no sound. */
+      if (!pump(m, 0)) break;
+      for (;;) {
+        int hidden = win_hidden();
+        if (hidden && !front.hidden) save_instance(m);
+        front.hidden = hidden;
+        if (!front.paused && !front.hidden) break;
+        hush();
+        was_stopped = 1;
+        if (!pump(m, 250)) goto end;
+      }
+      if (was_stopped) { was_stopped = 0; deadline = now_ms(); }
+    }
     if (type && f >= 150 && type[typed] && (f - 150) % 6 == 0) {
       char key[2] = { type[typed] == '\n' ? '\r' : type[typed], 0 };
       if (key[0] == '\\' && type[typed + 1] == 'r') { key[0] = '\r'; typed++; }
@@ -257,27 +367,45 @@ int main(int argc, char **argv) {
       typed++;
     } else if (type && f >= 150 && (f - 150) % 6 == 3) keys_type(m, 0, 0);
     if (script && script_frame(m, f)) break;
-    if (boot && f == 30) machine_key(m, 0x00, 0);
     machine_run(m, m->now + CYCLES_PER_FRAME);
     keys_tick(m);
     discs_tick(m->now);
-    if (m->test_exit >= 0) { fflush(stdout); return m->test_exit; }
-    if (!windowed) continue;
-    win_present(m->fb);
-    m->vid.frame_done = 0;
+    front.frame = f + 1;
+    front_tick(m);
+    int ns = psg_take(&m->psg, samples, PSG_BUF);
+    if (wavf) fwrite(samples, 2, (size_t)ns, wavf);
+    if (m->test_exit >= 0) { fflush(stdout); if (wavf) fclose(wavf); return m->test_exit; }
+    if (windowed && now_ms() - saved_at >= 5000) save_instance(m);
+    if (!windowed && !sound) continue;
+    if (front.fast) {
+      /* As fast as it will go: no sound, the picture at most every 20 ms. */
+      hush();
+      if (windowed && now_ms() - shown_at >= 20) { win_present(m->fb); shown_at = now_ms(); }
+      deadline = now_ms();
+      continue;
+    }
+    if (windowed) win_present(m->fb);
+    if (sound) {
+      /* Paced by the sound: the write waits while the device holds as much as it is let hold. */
+      if (front.muted) memset(samples, 0, sizeof samples[0] * (size_t)ns);
+      if (audio_write(samples, ns) == 0) { hushed = 0; continue; }
+      sound = 0;                     /* (the device went: the clock paces from here on) */
+      deadline = now_ms();
+    }
     deadline += 20;
     int64_t t = now_ms();
     if (t - deadline > 200) deadline = t;      /* far behind (the tab slept): start again from now */
-    int closed = 0;
+    if (!windowed) { int64_t left = deadline - now_ms(); if (left > 0) usleep((useconds_t)left * 1000); continue; }
     do {
-      win_event ev[32];
       int wait = (int)(deadline - now_ms());
-      int n = win_poll(wait > 0 ? wait : 0, ev, 32);
-      handle(m, ev, n, KEYS_LOGICAL, &closed);
-      if (closed || !win_is_open()) return 0;
+      if (!pump(m, wait > 0 ? wait : 0)) goto end;
     } while (now_ms() < deadline);
   }
+end:
+  if (front.quit != 2) instance_end();
+  if (wavf) fclose(wavf);
   if (screen) print_screen(m);
   fflush(stdout);
+  audio_close();
   return 0;
 }

@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
-import { matches, parseManifest, root } from "@ossys/test-kit";
+import { bootStack, FakeAudio, matches, out, parseManifest, root, shutDown, type Stack } from "@ossys/test-kit";
 import { AsmError, assemble, image } from "../ports/beeb/tools/asm6502.ts";
 import { catalogue, dsd, readFile, ssd } from "../ports/beeb/tools/dfsimg.ts";
 
@@ -21,7 +21,54 @@ const here = fileURLToPath(new URL("../ports/beeb/", import.meta.url));
 const cache = fileURLToPath(new URL(".cache/bbc/", root));
 const cputests = join(cache, "cputests");
 const haveGcc = spawnSync("gcc", ["--version"]).status === 0;
-let beeb = "", testrom = "";
+let beeb = "", testrom = "", tonerom = "";
+
+/** A ROM of the test's own in place of the MOS: the sound chip's tone channel 0 at divider 284 (250 kHz / 568, 440.1 Hz)
+ * at full level, the other channels silent, written as the MOS writes it (the byte on the system VIA's port A, the
+ * addressable latch's bit 0, sound write enable, low then high); then a count in &70 and &71 for ever. */
+const TONE = `
+        .org $C000
+reset:  SEI
+        LDX #$FF
+        TXS
+        LDA #$FF
+        STA $FE43
+        LDA #$0F
+        STA $FE42
+        LDA #$08
+        STA $FE40
+        LDX #0
+next:   LDA bytes,X
+        BEQ loop
+        STA $FE4F
+        LDA #$00
+        STA $FE40
+        LDA #$08
+        STA $FE40
+        INX
+        BNE next
+loop:   INC $70
+        BNE loop
+        INC $71
+        JMP loop
+bytes:  .byte $8C, $11, $90, $BF, $DF, $FF, 0
+        .org $FFFA
+        .word reset, reset, reset
+`;
+
+/** The strongest frequency from `lo` to `hi` Hz of a signal, by a discrete Fourier transform at each whole hertz. */
+function pitch(x: ArrayLike<number>, rate: number, lo = 200, hi = 1000): number {
+  let best = 0, at = 0;
+  for (let f = lo; f <= hi; f++) {
+    let re = 0, im = 0;
+    for (let i = 0; i < x.length; i++) { const a = (2 * Math.PI * f * i) / rate; re += x[i]! * Math.cos(a); im += x[i]! * Math.sin(a); }
+    if (re * re + im * im > best) { best = re * re + im * im; at = f; }
+  }
+  return at;
+}
+const rms = (x: ArrayLike<number>) => { let s = 0; for (let i = 0; i < x.length; i++) s += x[i]! * x[i]!; return Math.sqrt(s / x.length); };
+/** beeb -wav's samples: 16-bit, one channel, 31250 a second. */
+const samples = (file: string) => { const b = readFileSync(file); return new Int16Array(b.buffer, b.byteOffset, b.length >> 1); };
 
 beforeAll(() => {
   if (!haveGcc) return;
@@ -33,6 +80,8 @@ beforeAll(() => {
   if (cc.status !== 0) throw new Error(cc.stderr);
   testrom = join(dir, "testrom.bin");
   writeFileSync(testrom, image(assemble(readFileSync(join(here, "roms/testrom.s"), "utf8")), 0xc000, 0x4000));
+  tonerom = join(dir, "tone.rom");
+  writeFileSync(tonerom, image(assemble(TONE), 0xc000, 0x4000));
 }, 120_000);
 
 const run = (args: string[], timeout = 60_000) => spawnSync(beeb, args, { encoding: "utf8", timeout });
@@ -128,6 +177,48 @@ describe.skipIf(!haveGcc)("the machine, on the test ROM", { timeout: 60_000 }, (
   });
 });
 
+describe.skipIf(!haveGcc)("sound, states and the resume, on a ROM of the test's own", { timeout: 60_000 }, () => {
+  it("plays the sound chip's tone at its pitch and level", () => {
+    const dir = mkdtempSync(join(tmpdir(), "beeb-w-")), wav = join(dir, "t.raw");
+    try {
+      expect(run(["-mos", tonerom, "-frames", "50", "-wav", wav]).status).toBe(0);
+      const x = samples(wav);
+      expect(x.length).toBe(50 * 625);
+      // (A tenth of a second from the middle: a square wave of the full level, the steady part filtered away.)
+      const mid = x.subarray(15625, 15625 + 3125);
+      expect(pitch(mid, 31250)).toBe(440);
+      expect(rms(mid)).toBeGreaterThan(7000);
+      expect(rms(mid)).toBeLessThan(9000);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("saves a state and carries on from it exactly; a machine left by a suspended session comes back, and one that ended does not", () => {
+    const dir = mkdtempSync(join(tmpdir(), "beeb-st-")), st = join(dir, "m.state"), s = join(dir, "s"), inst = join(dir, "inst");
+    const go = (lines: string[], args: string[] = []) => {
+      writeFileSync(s, `${lines.join("\n")}\nquit\n`);
+      const r = run(["-mos", tonerom, ...args, "-script", s]);
+      expect(r.status, r.stderr).toBe(0);
+      return r.stdout.trim().split("\n");
+    };
+    try {
+      const a = go(["wait 20", `savestate ${st}`, "wait 30", "peek 70 2", "clock"]);
+      const b = go(["wait 30", "peek 70 2", "clock"], ["-state", st]);
+      expect(a[0]).toBe("savestate 0");
+      expect(b).toEqual(a.slice(1));
+      expect(b[1]).toMatch(/^clock 100 cs, /);
+      // The instance's state (here -statedir; in OSSys /tmp/beeb): left by a machine that did not end ("die", as a
+      // suspended session leaves it), taken up by the next started with the same arguments, removed when that ends.
+      const args = ["-statedir", inst];
+      const died = go(["wait 40", "peek 70 2", "clock", "die"], args);
+      expect(died[1]).toMatch(/^clock 80 cs, /);
+      expect(readdirSync(inst).filter((f) => f.endsWith(".state"))).toHaveLength(1);
+      expect(go(["peek 70 2", "clock"], args)).toEqual(died);
+      expect(readdirSync(inst).filter((f) => f.endsWith(".state"))).toHaveLength(0);
+      expect(go(["clock"], args)[0]).toMatch(/^clock 0 cs, /);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
 describe.skipIf(!haveGcc)("the user's ROMs", { timeout: 60_000 }, () => {
   it("knows ROMs by their contents, and says what is wanted and where when there is no MOS", () => {
     const dir = mkdtempSync(join(tmpdir(), "roms-"));
@@ -219,6 +310,26 @@ describe.skipIf(!mosBasic)("MOS 1.20 and BASIC II", { timeout: 60_000 }, () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it("sounds the start's beep, and SOUND at the pitch the MOS asks of the chip; the links give the mode at the start", () => {
+    const dir = romsOf(["mos", "basic"]), wav = join(dir, "s.raw");
+    try {
+      script(["-roms", dir, "-wav", wav], ["wait 150", "type SOUND 1,-15,89,40\\r", "wait 150"]);
+      const x = samples(wav), tenth = (t: number) => x.subarray(t * 3125, (t + 1) * 3125);
+      // The beep at the start, within its first second; then quiet until SOUND, two seconds (40 twentieths) of a tone.
+      expect([...Array(10).keys()].some((t) => rms(tenth(t)) > 2000)).toBe(true);
+      expect(rms(tenth(30))).toBeLessThan(50);
+      const loud = [...Array(Math.floor(x.length / 3125)).keys()].filter((t) => t > 10 && rms(tenth(t)) > 4000);
+      expect(loud.length).toBeGreaterThanOrEqual(18);
+      expect(loud.length).toBeLessThanOrEqual(21);
+      // Pitch 89 (the A above middle C in the User Guide's table): MOS 1.20 writes the divider 278 to the chip, which at
+      // 4 MHz / 32 / 278 sounds 449.6 Hz. (So a Model B plays that note somewhat sharp, as the MOS's own table has it.)
+      expect(Math.abs(pitch(tenth(loud[10]!), 31250) - 450)).toBeLessThanOrEqual(3);
+      // The keyboard links (Configure's "Screen mode at the start"): mode 0's 80 columns, R1 = 80, from the start.
+      const v = script(["-roms", dir, "-opt", "mode=0"], ["wait 150", "video"]);
+      expect(v).toMatch(/^latch .. ula .. crtc .. 50 /m);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it("runs a BASIC program: a timed loop and a mode 2 drawing, its picture by its hash", () => {
     const dir = romsOf(["mos", "basic"]);
     try {
@@ -265,6 +376,17 @@ describe.skipIf(!mosBasic)("discs, with the owner's disc filing systems", { time
     });
   }
 
+  it.skipIf(!owned.has("cuc") || (!owned.has("dnfs") && !owned.has("dfs09")))("fits the disc filing system chosen in Configure, and boots by Break where the links say so", () => {
+    const dir = romsOf(["mos", "basic", "cuc", owned.has("dnfs") ? "dnfs" : "dfs09"]), disc = join(dir, "t.ssd");
+    writeFileSync(disc, testDisc());
+    try {
+      expect(run(["-list", "-roms", dir, "-opt", "dfs=CUC DOS 1.00"]).stdout).toMatch(/: CUC DOS 1\.00, slot 14\n/);
+      const out = script(["-roms", dir, "-noboot", "-opt", "dfs=CUC DOS 1.00", "-opt", "boot=break", disc], ["wait 150", "break", "wait 250", "screen"]);
+      expect(out).toContain("|BBC Computer");
+      expect(out).toContain('|>PRINT "BOOTED"\n|BOOTED\n');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it.skipIf(!owned.has("dnfs") && !owned.has("dfs09"))("reads a .dsd's second side as drive 2 and drive 1; a protected disc refuses; an image that cannot be written keeps its changes apart", () => {
     const dir = romsOf(["mos", "basic", owned.has("dnfs") ? "dnfs" : "dfs09"]), ro = join(dir, "ro"), apart = join(dir, "apart");
     mkdirSync(ro);
@@ -283,12 +405,51 @@ describe.skipIf(!mosBasic)("discs, with the owner's disc filing systems", { time
       const save = ["wait 150", "type 10 PRINT \"KEPT\"\\r", "type SAVE \"K\"\\r", "wait 100"];
       script(["-roms", dir, "-noboot", "-apart", apart, join(ro, "fixed.ssd")], save);
       expect(catalogue(new Uint8Array(readFileSync(join(ro, "fixed.ssd")))).files.length).toBe(2);
-      const copies = readdirSync(apart);
+      // (The copy, and beside it the original's path, by which a machine's menu names it.)
+      const copies = readdirSync(apart).filter((f) => f.endsWith(".ssd"));
       expect(copies).toHaveLength(1);
+      expect(readFileSync(join(apart, `${copies[0]}.name`), "utf8")).toBe(join(ro, "fixed.ssd"));
       expect(readFile(new Uint8Array(readFileSync(join(apart, copies[0]!))), "K")).toBeDefined();
       const again = script(["-roms", dir, "-noboot", "-apart", apart, join(ro, "fixed.ssd")], ["wait 150", "type CHAIN \"K\"\\r", "wait 100", "screen"]);
       expect(again).toContain('|>CHAIN "K"\n|KEPT\n');
     } finally { chmodSync(ro, 0o755); rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+// In OSSys (the whole stack in Node), beeb built with ossys-cc (pnpm ports beeb): its sound reaches the Audio module
+// through /dev/dsp, at its pitch, paced by the device, with no underrun. Skipped until the port is built (BEEB_WASM=<file>
+// tries another build of it).
+const wasmBeeb = process.env.BEEB_WASM ? new URL(`file://${process.env.BEEB_WASM}`) : new URL("usr/bin/beeb", out), bash = new URL("bin/bash", out);
+describe.skipIf(!existsSync(wasmBeeb) || !existsSync(bash) || !haveGcc)("sound in OSSys", { timeout: 120_000 }, () => {
+  it("goes to the audio device through /dev/dsp at its pitch, paced by it, with no underrun", async () => {
+    const audio = new FakeAudio("running");
+    let s: Stack | undefined;
+    const dir = mkdtempSync(join(tmpdir(), "beeb-a-"));
+    try {
+      copyFileSync(tonerom, join(dir, "tone.rom"));
+      writeFileSync(join(dir, "tone.sh"), "/usr/bin/beeb -mos /home/tone.rom -sound -frames 100\necho status $?\n");
+      s = await bootStack({
+        "usr/lib/personalities/bbc.json": new URL(`file://${join(here, "personality.json")}`), "usr/bin/beeb": wasmBeeb,
+        "bin/bash": bash, "bin/sh": new URL("sh", bash), "home/tone.rom": new URL(`file://${join(dir, "tone.rom")}`), "home/tone.sh": new URL(`file://${join(dir, "tone.sh")}`),
+      }, {}, { audio });
+      audio.run(1);
+      const began = Date.now();
+      const said = await s.run("/bin/bash /home/tone.sh", 60_000);
+      expect(said).toBe("status 0\n");
+      const took = Date.now() - began;
+      audio.stop();
+      const g = [...audio.gone, ...audio.streams.values()].filter((x) => x.ring.rate === 31250 && x.ring.channels === 1);
+      expect(g).toHaveLength(1);
+      expect(g[0]!.ring.underruns()).toBe(0);
+      // Two seconds of the machine (100 frames), played at the device's pace (the run itself takes longer to start).
+      expect(took).toBeGreaterThan(1_800);
+      expect(g[0]!.played.length).toBeGreaterThan(31250);
+      expect(pitch(g[0]!.played.slice(31250 / 2, 31250 / 2 + 3125), 31250)).toBe(440);
+    } finally {
+      audio.stop();
+      if (s) await shutDown(s);
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

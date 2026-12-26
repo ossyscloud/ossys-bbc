@@ -1,0 +1,21 @@
+{
+  "title": "BBC Micro",
+  "sprite": "personality_bbc",
+  "order": 113,
+  "style": "both",
+  "live": false,
+  "controls": [
+    ["heading", "", "BBC Micro", "", null],
+    ["label", "", "How each BBC Micro is set up when it starts. A change applies to machines started from then on.", "", null],
+    ["choice", "personalities.bbc.dfs", "Disc filing system", "The newest Acorn DFS found", [["The newest Acorn DFS found", ""], "DNFS 1.20", "DNFS 1.20 (NFS 3.60)", "DNFS 1.00", "DFS 0.98", "DFS 0.90", "DFS 0.9H", "CUC DOS 1.00"]],
+    ["label", "", "A machine has one disc filing system ROM, from those in the ROMs folder. Unless one is chosen here it is the newest of Acorn's there, or CUC DOS if there is none of those; one chosen that the folder does not hold is passed over.", "", null],
+    ["choice", "personalities.bbc.mode", "Screen mode at the start", "7", ["0", "1", "2", "3", "4", "5", "6", "7"]],
+    ["choice", "personalities.bbc.boot", "A disc boots with", "Shift-Break", [["Shift-Break", "shift"], ["Break", "break"]]],
+    ["label", "", "These are the keyboard's links, which the MOS reads when the machine starts and at Ctrl-Break.", "", null],
+    ["choice", "personalities.bbc.keys", "Keys go", "By character", [["By character", "character"], ["By position", "position"]]],
+    ["label", "", "By character, a punctuation key types what it shows (\" types \" on any layout); by position, the computer's keys stand where the BBC's are, for games that use those keys by place. Letters, digits and the other keys go by position either way. A machine's menu changes it while it runs.", "", null],
+    ["field", "personalities.bbc.roms", "ROMs folder", "", null],
+    ["label", "", "Empty for /home/!Boot/Resources/emulators/BBC/ROMs, or a folder in /home. Any file names will do: each ROM is known by its contents. What the folder holds, and what each file is used for, is listed in a machine's menu under ROMs.", "", null],
+    ["label", "", "Changes to discs that cannot be written (in /apps, or a folder that is read-only) are kept apart in /home/!Boot/Choices/emulators/BBC/Discs and read again when the same disc is put in. A machine's menu lists them (Discs, Changes kept apart), and choosing one there forgets it.", "", null]
+  ]
+}
