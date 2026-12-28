@@ -21,7 +21,9 @@ const here = fileURLToPath(new URL("../ports/beeb/", import.meta.url));
 const cache = fileURLToPath(new URL(".cache/bbc/", root));
 const cputests = join(cache, "cputests");
 const haveGcc = spawnSync("gcc", ["--version"]).status === 0;
-let beeb = "", testrom = "", tonerom = "";
+let beeb = "", testrom = "", tonerom = "", plainless = "", romdir = "";
+/** The measuring ROM's workloads (roms/bench.s): processor-bound, screen-filling, code that changes itself, the picture tried. */
+const WORKS = [0, 1, 2, 3];
 
 /** A ROM of the test's own in place of the MOS: the sound chip's tone channel 0 at divider 284 (250 kHz / 568, 440.1 Hz)
  * at full level, the other channels silent, written as the MOS writes it (the byte on the system VIA's port A, the
@@ -82,6 +84,13 @@ beforeAll(() => {
   writeFileSync(testrom, image(assemble(readFileSync(join(here, "roms/testrom.s"), "utf8")), 0xc000, 0x4000));
   tonerom = join(dir, "tone.rom");
   writeFileSync(tonerom, image(assemble(TONE), 0xc000, 0x4000));
+  romdir = dir;
+  const bench = readFileSync(join(here, "roms/bench.s"), "utf8");
+  for (const w of WORKS) writeFileSync(join(dir, `bench${w}.rom`), image(assemble(`WORK = ${w}\n${bench}`), 0xc000, 0x4000));
+  // (And the picture drawn a character at a time throughout, as the first builds drew it: what the plain runs must equal.)
+  plainless = join(dir, "beeb-plainless");
+  const cc2 = spawnSync("gcc", ["-O2", "-DVIDEO_PLAIN=0", "-o", plainless, ...readdirSync(src).filter((f) => f.endsWith(".c")).map((f) => join(src, f))], { encoding: "utf8" });
+  if (cc2.status !== 0) throw new Error(cc2.stderr);
 }, 120_000);
 
 const run = (args: string[], timeout = 60_000) => spawnSync(beeb, args, { encoding: "utf8", timeout });
@@ -174,6 +183,17 @@ describe.skipIf(!haveGcc)("the machine, on the test ROM", { timeout: 60_000 }, (
     rmSync(dir, { recursive: true, force: true });
     // With no disc in the drive, every transfer ends "not ready".
     expect(run(["-test", "-mos", testrom]).stdout).toMatch(/\nD 1000000000 10 10 00 00 05 00\n$/);
+  });
+});
+
+describe.skipIf(!haveGcc)("the picture's plain runs", { timeout: 120_000 }, () => {
+  it("draw what the character clock draws: the test ROM's modes, and 150 frames of registers, palette and clock rates changed at random", () => {
+    for (const args of [["-test", "-mos", testrom, "-hold", "41"], ["-test", "-dump", "-mos", join(romdir, "bench3.rom")], ["-test", "-dump", "-mos", join(romdir, "bench1.rom")]]) {
+      const now = run(args), was = spawnSync(plainless, args, { encoding: "utf8", timeout: 60_000 });
+      expect(now.status).toBe(0);
+      expect(now.stdout.split("\n").length).toBeGreaterThan(args.includes("-hold") ? 20 : args[3]!.endsWith("3.rom") ? 150 : 3);
+      expect(now.stdout).toBe(was.stdout);
+    }
   });
 });
 
@@ -420,6 +440,44 @@ describe.skipIf(!mosBasic)("discs, with the owner's disc filing systems", { time
 // through /dev/dsp, at its pitch, paced by the device, with no underrun. Skipped until the port is built (BEEB_WASM=<file>
 // tries another build of it).
 const wasmBeeb = process.env.BEEB_WASM ? new URL(`file://${process.env.BEEB_WASM}`) : new URL("usr/bin/beeb", out), bash = new URL("bin/bash", out);
+// The translator exists only in the program built for OSSys, so it is tried there, against the interpreter built for
+// this machine: what each prints and the state each ends in (registers, cycles, instructions, a hash of the RAM).
+describe.skipIf(!existsSync(wasmBeeb) || !haveGcc)("the translator, in OSSys", { timeout: 300_000 }, () => {
+  it("ends exactly where the interpreter does: the 6502 suite on the machine, work of our own, code that changes itself, the picture; and the test ROM's timings", async () => {
+    const dormann = join(cputests, "6502_functional_test.bin");
+    const files: Record<string, URL> = { "usr/lib/personalities/bbc.json": new URL(`file://${join(here, "personality.json")}`), "usr/bin/beeb": wasmBeeb,
+      "home/testrom.bin": new URL(`file://${testrom}`) };
+    for (const w of WORKS) files[`home/bench${w}.rom`] = new URL(`file://${join(romdir, `bench${w}.rom`)}`);
+    if (existsSync(dormann)) files["home/dormann.bin"] = new URL(`file://${dormann}`);
+    // (Each: beeb's arguments, with the file it runs last.)
+    const cases: [string[], string][] = [...WORKS.map((w): [string[], string] => [["-test", "-dump", "-mos"], `bench${w}.rom`]),
+      [["-test", "-dump", "-hold", "41", "-mos"], "testrom.bin"]];
+    if (existsSync(dormann)) cases.push([["-frames", "2500", "-dump", "-flat"], "dormann.bin"]);
+    let s: Stack | undefined;
+    try {
+      s = await bootStack(files);
+      for (const [args, file] of cases) {
+        const native = run([...args, file === "dormann.bin" ? dormann : file === "testrom.bin" ? testrom : join(romdir, file)], 120_000);
+        expect(native.stdout).toMatch(/(^|\n)state pc /);
+        const translated = await s.run(`/usr/bin/beeb -nowindow ${args.join(" ")} /home/${file}`, 120_000);
+        expect(translated, file).toBe(native.stdout);
+        if (file === "testrom.bin") expect(translated).toContain("\nT1=10 T2=01\n");
+        if (file === "dormann.bin") expect(translated).toMatch(/^state pc 3469 /);
+      }
+      // It was the translator that ran them, and it dropped blocks when code changed; the setting turns it off.
+      const on = await s.run("/usr/bin/beeb -nowindow -test -bench -mos /home/bench2.rom", 120_000);
+      const did = /translator (\d+) blocks of \d+ instructions in \d+ bytes, \d+ live in \d+ bytes, (\d+) dropped/.exec(on);
+      expect(Number(did?.[1]), on).toBeGreaterThan(5);
+      expect(Number(did?.[2])).toBeGreaterThan(0);
+      const off = await s.run("/usr/bin/beeb -nowindow -test -bench -dump -opt translate=off -mos /home/bench2.rom", 120_000);
+      expect(off).toContain("translator off\n");
+      expect(off.split("\n").filter((l) => !/^(bench|translator) /.test(l)).join("\n")).toBe(run(["-test", "-dump", "-mos", join(romdir, "bench2.rom")]).stdout);
+    } finally {
+      if (s) await shutDown(s);
+    }
+  });
+});
+
 describe.skipIf(!existsSync(wasmBeeb) || !existsSync(bash) || !haveGcc)("sound in OSSys", { timeout: 120_000 }, () => {
   it("goes to the audio device through /dev/dsp at its pitch, paced by it, with no underrun", async () => {
     const audio = new FakeAudio("running");

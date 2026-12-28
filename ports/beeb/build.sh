@@ -5,7 +5,8 @@
 # started by the program it names, and Configure ▸ System lists it (and shows Configure ▸ BBC Micro, the section in
 # configure/ here, installed beside the manifest in /usr/lib/personalities/bbc).
 #
-# beeb is a plain POSIX program: no threads, no setjmp, no Asyncify (it never forks). The screen's window is OSSys's (the
+# beeb is a plain POSIX program: no threads, no setjmp, no Asyncify (it never forks). It turns hot 6502 code into
+# WebAssembly while it runs (src/jit.c, ADR 0086's facility): -ossys-jit, a table that can grow. The screen's window is OSSys's (the
 # base's packages/c: the C bindings and the desktop program's layer). It is marked as the personality bbc's
 # program (a custom section "ossys.confine" naming it, appended here), so the kernel holds it to the manifest's reach
 # where the user has chosen to confine the personality (ADR 0138; unconfined, the default, it is a program like any other).
@@ -22,7 +23,7 @@ c="$repo/packages/c"
 
 if ! up_to_date beeb "${srcs[@]}" "$here"/src/*.h "$here/personality.json" "$here"/configure/* "$c/ossys.c" "$c/wimp.c" "$c/include/ossys.h" "$c"/include/ossys/*.h \
     || [ ! -f "$work/bin/beeb" ] || [ ! -f "$out/usr/bin/beeb" ]; then
-  "$repo/toolchains/musl/ossys-cc" -O2 -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -Werror -Wl,--strip-all \
+  "$repo/toolchains/musl/ossys-cc" -O2 -ossys-jit -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -Werror -Wl,--strip-all \
     -I"$c/include" -o "$work/bin/beeb" "${srcs[@]}" "$c/ossys.c" "$c/wimp.c" -lm
   # Marked as the personality bbc's program: a custom section "ossys.confine" holding its name, appended (17
   # bytes: section id 0, the size 17, the name's length 13, the name, then "bbc").

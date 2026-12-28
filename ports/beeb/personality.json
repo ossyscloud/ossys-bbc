@@ -1,7 +1,7 @@
 {
   "name": "bbc",
   "title": "BBC Micro programs",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "kind": "confined",
   "program": "/usr/bin/beeb",
   "launch": ["/usr/bin/beeb", "-boot"],

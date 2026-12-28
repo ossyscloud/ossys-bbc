@@ -16,6 +16,7 @@
  * back in each other's windows.
  * Copyright (c) 2026, the OSSys authors. BSD-3-Clause. */
 #include "beeb.h"
+#include "jit.h"
 #include <fcntl.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -68,6 +69,7 @@ int state_load(machine *m, const char *path) {
   char shot_once[sizeof m->shot_once];
   memcpy(shot_once, m->shot_once, sizeof shot_once);
   memcpy(m, &got, KEPT);
+  jit_flush();
   m->test_port = test_port; m->test_exit = test_exit; m->want_hash = want_hash; m->shots = shots; m->shot = shot;
   memcpy(m->shot_once, shot_once, sizeof shot_once);
   m->sysvia.m = m; m->uservia.m = m; m->vid.m = m; m->vid.fb = m->fb; m->fdc.m = m;

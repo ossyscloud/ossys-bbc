@@ -14,6 +14,8 @@
     ["label", "", "These are the keyboard's links, which the MOS reads when the machine starts and at Ctrl-Break.", "", null],
     ["choice", "personalities.bbc.keys", "Keys go", "By character", [["By character", "character"], ["By position", "position"]]],
     ["label", "", "By character, a punctuation key types what it shows (\" types \" on any layout); by position, the computer's keys stand where the BBC's are, for games that use those keys by place. Letters, digits and the other keys go by position either way. A machine's menu changes it while it runs.", "", null],
+    ["tick", "personalities.bbc.translate", "Translate 6502 code as it runs", "on", null],
+    ["label", "", "A machine turns the 6502 code it runs most into WebAssembly, which costs the computer about half the work for the same machine, exact to the cycle. Without the tick every instruction is interpreted.", "", null],
     ["field", "personalities.bbc.roms", "ROMs folder", "", null],
     ["label", "", "Empty for /home/!Boot/Resources/emulators/BBC/ROMs, or a folder in /home. Any file names will do: each ROM is known by its contents. What the folder holds, and what each file is used for, is listed in a machine's menu under ROMs.", "", null],
     ["label", "", "Changes to discs that cannot be written (in /apps, or a folder that is read-only) are kept apart in /home/!Boot/Choices/emulators/BBC/Discs and read again when the same disc is put in. A machine's menu lists them (Discs, Changes kept apart), and choosing one there forgets it.", "", null]

@@ -11,13 +11,19 @@
  *
  * The sound goes to /dev/dsp (audio.c), whose small buffer paces the machine; without it the clock does. The menu,
  * drops and the title are menu.c's. The settings are Configure ▸ BBC Micro's (personalities.bbc.*: dfs, roms, mode,
- * boot, keys), read at the start; -opt name=value gives one in their place. The machine pauses, silent, while its
+ * boot, keys, translate), read at the start; -opt name=value gives one in their place. translate, "off" to
+ * interpret every instruction, is the translator's (jit.c: the 6502 code run most made WebAssembly); BEEB_TRANSLATE=0
+ * or 1 in the environment comes before both. The machine pauses, silent, while its
  * window cannot be seen. -state starts from a state saved by the menu's Save state; a machine keeps its own state in
  * /tmp/beeb and comes back from it when started again after a suspended session (state.c).
  *
  * For the tests (built natively, with no window, or in OSSys):
  *   -mos <file>       a 16K MOS of the test's own in place of the user's ROMs (nothing else is loaded)
  *   -rom <n>:<file>   a sideways ROM of the test's own in slot n
+ *   -nowindow         no window and no sound in OSSys either, the machine run as fast as it will go
+ *   -bench            at the end, what the translator did and the emulated speed of the whole run
+ *   -dump             at the end, the state: registers, cycles, instructions and a hash of the RAM
+ *   -flat <file>      a 64K image as the whole memory, run from &400 (the 6502 suite on the machine itself)
  *   -test             the debug port at &FCE0 (a byte written there is printed; &FCE1 prints the next frame's hash;
  *                     &FCE2 ends the run with the status written)
  *   -frames <n>       stop after n frames' time (with no window, the default is to run until the test port ends it)
@@ -30,11 +36,17 @@
  *   -sound, -nosound  the sound to /dev/dsp with no window (paced by it), or not even with one
  *   -wav <file>       the samples made, 16-bit mono at 31250 a second, written raw to the file
  *   -statedir <dir>   keep this instance's state in dir (with no window, which otherwise keeps none)
+ *   -flat <file>      a 64K image in place of every ROM (its first half the RAM's contents, the rest slot 15 and the
+ *                     MOS), started at &400 with the CRTC as mode 2 has it: a 6502 test suite run on the whole machine
+ *   -nowindow         no window even where there is a desktop (so the machine runs unpaced, as in the native tests)
+ *   -bench            at the end, print the cycles and instructions run and the time they took
+ *   -dump             at the end, print the processor's registers, the cycle count and a hash of the RAM
  *   --cputest <file>, --dormann <file>   the 6502 test suites (cputest.c)
  *   --sha1 <file>     the SHA-1 of a file, as the ROM table uses
  *   -list             say what the ROMs folder holds and what the machine would be fitted with, then end
  * Copyright (c) 2026, the OSSys authors. BSD-3-Clause. */
 #include "beeb.h"
+#include "jit.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +59,30 @@ static int64_t now_ms(void) {
   struct timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
   return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static int64_t now_us(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+}
+
+/* -bench and -dump: what was run and how long it took; the state it ended in. */
+static int bench, dump;
+static int64_t bench_from;
+static void report(const machine *m) {
+  if (bench) {
+    double ms = (double)(now_us() - bench_from) / 1000.0;
+    jit_report(stdout);
+    printf("bench %llu cycles %llu instructions %.1f ms %.2f MHz\n", (unsigned long long)m->now, (unsigned long long)m->cpu.instructions,
+           ms, ms > 0 ? (double)m->now / ms / 1000.0 : 0.0);
+  }
+  if (dump) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < sizeof m->ram; i++) { h ^= m->ram[i]; h *= 0x100000001b3ull; }
+    printf("state pc %04x a %02x x %02x y %02x s %02x p %02x cycles %llu instructions %llu ram %016llx\n", m->cpu.pc, m->cpu.a, m->cpu.x,
+           m->cpu.y, m->cpu.s, m->cpu.p, (unsigned long long)m->now, (unsigned long long)m->cpu.instructions, (unsigned long long)h);
+  }
 }
 
 static void usage(void) {
@@ -214,8 +250,8 @@ static void hush(void) { if (sound && !hushed) { audio_hush(); hushed = 1; } }
 
 int main(int argc, char **argv) {
   const char *roms_arg = NULL, *mos = NULL, *shot = NULL, *image = NULL, *type = NULL, *script = NULL, *image1 = NULL;
-  const char *wav = NULL, *state = NULL, *statedir = NULL;
-  int screen = 0, boot = -1, protect = 0, list = 0, want_sound = 0, nosound = 0;
+  const char *wav = NULL, *state = NULL, *statedir = NULL, *flat = NULL;
+  int screen = 0, boot = -1, protect = 0, list = 0, want_sound = 0, nosound = 0, nowindow = 0;
   const char *rom_arg[16] = { 0 };
   int test = 0, hold[8], nhold = 0;
   long frames = -1;
@@ -257,6 +293,10 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "-opt") && next) { if (nopts < 16 && strchr(next, '=')) opts[nopts++] = next; i++; }
     else if (!strcmp(a, "-sound")) want_sound = 1;
     else if (!strcmp(a, "-nosound")) nosound = 1;
+    else if (!strcmp(a, "-nowindow")) nowindow = 1;
+    else if (!strcmp(a, "-flat") && next) { flat = next; i++; }
+    else if (!strcmp(a, "-bench")) bench = 1;
+    else if (!strcmp(a, "-dump")) dump = 1;
     else if (!strcmp(a, "-wav") && next) { wav = next; i++; }
     else if (!strcmp(a, "-state") && next) { state = next; i++; }
     else if (!strcmp(a, "-statedir") && next) { statedir = next; i++; }
@@ -272,7 +312,14 @@ int main(int argc, char **argv) {
   static rom_set set;
   memset(&set, 0, sizeof set);
   int have_mos;
-  if (mos) {
+  static uint8_t all[0x10000];
+  if (flat) {
+    size_t n;
+    have_mos = !load_file(flat, all, sizeof all, &n) && n == sizeof all;
+    if (!have_mos) { fprintf(stderr, "beeb: %s: not a 64K image\n", flat); return 2; }
+    memcpy(m->roms[15], all + 0x8000, 0x4000); m->rom_kind[15] = ROM_ROM;
+    memcpy(m->mos, all + 0xc000, 0x4000);
+  } else if (mos) {
     size_t n;
     have_mos = !load_file(mos, m->mos, sizeof m->mos, &n) && n == sizeof m->mos;
     if (!have_mos) { fprintf(stderr, "beeb: %s: not a 16K MOS\n", mos); return 2; }
@@ -294,7 +341,7 @@ int main(int argc, char **argv) {
   }
   machine_page_roms(m);
 
-  int windowed = win_open(have_mos ? "Model B" : "ROMs needed") == 0;
+  int windowed = !nowindow && win_open(have_mos ? "Model B" : "ROMs needed") == 0;
   if (!have_mos) {
     if (shot) {
       page_t p;
@@ -320,13 +367,23 @@ int main(int argc, char **argv) {
   atexit(discs_flush_all);
   if (boot < 0) boot = image != NULL;
   if (script && script_load(script)) { perror(script); return 2; }
-  if (!windowed && frames < 0 && !test && !script) { fprintf(stderr, "beeb: there is no desktop to show the machine on\n"); return 1; }
+  if (!windowed && frames < 0 && !test && !script && !flat) { fprintf(stderr, "beeb: there is no desktop to show the machine on\n"); return 1; }
 
   /* The settings (Configure ▸ BBC Micro): the keyboard links, and keys by character or by position. */
   m->links = links_from(option("mode"), option("boot"));
   front.keymode = !strcmp(option("keys"), "position") ? KEYS_POSITIONAL : KEYS_LOGICAL;
+  /* The translator (jit.c): on unless the setting or BEEB_TRANSLATE says not. */
+  jit_configure(m, strcmp(option("translate"), "off") != 0 && strcmp(option("translate"), "0") != 0);
   machine_power_on(m);
   for (int i = 0; i < nhold; i++) machine_key(m, hold[i], 1);
+  if (flat) {
+    static const uint8_t mode2[14] = { 127, 80, 98, 0x28, 38, 0, 32, 35, 0x01, 7, 0x67, 8, 0x06, 0x00 };
+    memcpy(m->ram, all, sizeof m->ram);
+    m->romsel = 15; machine_page_roms(m);
+    for (int i = 0; i < 14; i++) { video_crtc_write(&m->vid, 0, (uint8_t)i); video_crtc_write(&m->vid, 1, mode2[i]); }
+    video_ula_write(&m->vid, 0, 0xf4);
+    m->cpu.reset = 0; m->cpu.pc = 0x400; m->cpu.s = 0xff;
+  }
   /* A state to start from: one named, or the one this machine left when its session was suspended. */
   int resumed = 0;
   if (windowed || statedir) {
@@ -346,6 +403,7 @@ int main(int argc, char **argv) {
   size_t typed = 0;
   int was_stopped = 0;
   front_title();
+  bench_from = now_us();
   for (long f = 0; frames < 0 || f < frames; f++) {
     if (windowed) {
       /* Paused, or out of sight (the window iconised, on another workspace, the tab hidden): nothing runs, no sound. */
@@ -375,7 +433,7 @@ int main(int argc, char **argv) {
     front_tick(m);
     int ns = psg_take(&m->psg, samples, PSG_BUF);
     if (wavf) fwrite(samples, 2, (size_t)ns, wavf);
-    if (m->test_exit >= 0) { fflush(stdout); if (wavf) fclose(wavf); return m->test_exit; }
+    if (m->test_exit >= 0) { report(m); fflush(stdout); if (wavf) fclose(wavf); return m->test_exit; }
     if (windowed && now_ms() - saved_at >= 5000) save_instance(m);
     if (!windowed && !sound) continue;
     if (front.fast) {
@@ -406,6 +464,7 @@ end:
   if (front.quit != 2) instance_end();
   if (wavf) fclose(wavf);
   if (screen) print_screen(m);
+  report(m);
   fflush(stdout);
   audio_close();
   return 0;

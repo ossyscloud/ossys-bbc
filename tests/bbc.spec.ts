@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { boot, item, openTerminal, pickFrom, sh, viewer } from "@ossys/test-kit/e2e";
+import { assemble } from "../ports/beeb/tools/asm6502.ts";
 import { ssd } from "../ports/beeb/tools/dfsimg.ts";
 
 // The BBC Micro personality (ports/beeb) on the desktop. Without ROMs: !BBCMicro shows its window, a 640 x 512 picture
@@ -45,6 +46,29 @@ test("!BBCMicro without ROMs shows the page that says which are wanted and where
   // The !Run made the ROMs folder for the user to put them in (beeb itself, where the user confines it, may only read it: ADR 0138).
   await term.locator(".title").click();
   expect(await sh(page, term, "test -d '/home/!Boot/Resources/emulators/BBC/ROMs' && echo folder-yes")).toMatch(/folder-yes\s*$/);
+});
+
+// The translator (src/jit.c), where it runs for users: the measuring ROM (roms/bench.s, made in /home by typing its
+// code, the filler and its vectors) run with it and with the interpreter alone, which must print the same and end in
+// the same state: the processor-bound work, the code that changes itself, and the picture tried over 150 frames.
+test("the translator ends exactly where the interpreter does: work of our own, code that changes itself, the picture", async ({ page }) => {
+  test.setTimeout(300_000);
+  const term = await onDesktop(page);
+  const source = readFileSync(new URL("../ports/beeb/roms/bench.s", import.meta.url), "utf8");
+  for (const work of [0, 2, 3]) {
+    const bytes = assemble(`WORK = ${work}\n${source}`);
+    let end = 0xc000;
+    for (const a of bytes.keys()) if (a < 0xfffa && a >= end) end = a + 1;
+    const b64 = (from: number, to: number) => Buffer.from(Array.from({ length: to - from }, (_, i) => bytes.get(from + i) ?? 0xff)).toString("base64");
+    const rom = `/home/bench${work}.rom`;
+    await sh(page, term, `{ echo ${b64(0xc000, end)} | base64 -d; head -c ${0xfffa - end} /dev/zero | tr '\\000' '\\377'; echo ${b64(0xfffa, 0x10000)} | base64 -d; } > ${rom}`, 60_000);
+    // (What it printed as one sum, then the state it ended in.)
+    const ran = async (how: string) => (await sh(page, term, `beeb -nowindow -test -dump ${how} -mos ${rom} > /tmp/o; md5sum < /tmp/o; grep -c . /tmp/o; tail -n 1 /tmp/o`, 120_000)).replace(/\s+/g, " ");
+    const translated = await ran(""), interpreted = await ran("-opt translate=off");
+    expect(translated).toMatch(/ state pc [0-9a-f]{4} a .* cycles \d+ instructions \d+ ram [0-9a-f]{16}/);
+    expect(translated, `work ${work}`).toBe(interpreted);
+    expect(await sh(page, term, `beeb -nowindow -test -bench -mos ${rom} | grep -c '^translator [1-9][0-9]* blocks'`, 120_000)).toMatch(/^1\s*$/);
+  }
 });
 
 // The owner's ROMs: OS 1.20, BASIC II and an Acorn DFS, by their contents.

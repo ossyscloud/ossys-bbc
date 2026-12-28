@@ -208,10 +208,90 @@ static void char_clock(video *v) {
   else v->hc++;
 }
 
+/* A run of characters at which the CRTC does nothing but count (no sync starts or is counted, no line ends, no cursor),
+ * done at once: most of every line. What char_clock and draw would have done for each, pixel for pixel: a line outside
+ * the surface is only counted; a line of a graphics mode takes each byte's pixels from a table made for the ULA's control
+ * register and palette as they stand. Teletext's lines inside the surface are left to char_clock. */
+static uint32_t pix[256][16];
+static uint8_t pix_ctrl, pix_pal[16], pix_made;
+
+static void pix_make(const video *v) {
+  int units = fast(v) ? 1 : 2, w = units * 8;
+  int cols = 10 << ((v->ula_ctrl >> 2) & 3);
+  int ppb = cols / 10 * units;
+  int pw = w / (ppb > w ? w : ppb);
+  if (pw < 1) pw = 1;
+  for (int byte = 0; byte < 256; byte++) {
+    uint8_t b = (uint8_t)byte;
+    for (int i = 0; i < w; i += pw) {
+      uint32_t c = colour(v, ((b >> 4) & 8) | ((b >> 3) & 4) | ((b >> 2) & 2) | ((b >> 1) & 1));
+      b = (uint8_t)((b << 1) | 1);
+      for (int j = 0; j < pw && i + j < 16; j++) pix[byte][i + j] = c;
+    }
+  }
+  pix_ctrl = v->ula_ctrl; memcpy(pix_pal, v->palette, 16); pix_made = 1;
+}
+
+/* How many characters from the one the counters are at, of at most `most`, can be done so. */
+static int plain(const video *v, uint64_t most) {
+  if (cursor_start != -100) return 0;
+  int y = v->vs_line - V_OFFSET, shown = y >= 0 && y < BEEB_H / 2;
+  if (shown && (v->ula_ctrl & 2)) return 0;
+  int hc = v->hc, stop = 255;
+  if (v->reg[0] >= hc && v->reg[0] < stop) stop = v->reg[0];
+  if (v->reg[2] >= hc && v->reg[2] < stop) stop = v->reg[2];
+  if (v->vs_phase >= hc && v->vs_phase < stop) stop = v->vs_phase;
+  if (shown) {
+    /* (The cursor's character, by its address along this row: char_clock looks at it.) */
+    uint16_t cur = (uint16_t)(((v->reg[14] << 8) | v->reg[15]) & 0x3fff), col = (uint16_t)(cur - v->ma_row);
+    if (col >= hc && col < stop) stop = col;
+  }
+  int n = stop - hc;
+  return (uint64_t)n > most ? (int)most : n;
+}
+
+static void span(video *v, int n) {
+  int units = fast(v) ? 1 : 2, w = units * 8;
+  int y = v->vs_line - V_OFFSET;
+  if (y >= 0 && y < BEEB_H / 2) {
+    int skew = (v->reg[8] >> 4) & 3;
+    int x = (v->hs_time - H_OFFSET + skew * units) * 8;
+    uint32_t *r0 = v->fb + (size_t)(2 * y) * BEEB_W, *r1 = r0 + BEEB_W;
+    if (!pix_made || pix_ctrl != v->ula_ctrl || memcmp(pix_pal, v->palette, 16)) pix_make(v);
+    const uint8_t *ram = v->m->ram;
+    uint32_t wrap = WRAP[(v->m->latch >> 4) & 3], row = v->ma_row, sl = v->sl & 7;
+    /* (The characters of the row that are lit: up to the CRTC's displayed count, on a line that has any.) */
+    int lit_to = v->vdisp && skew != 3 && !(v->sl & 8) ? v->reg[1] : 0;
+    for (int k = 0, hc = v->hc; k < n; k++, hc++, x += w) {
+      if (x <= -w || x >= BEEB_W) continue;
+      int whole = x >= 0 && x + w <= BEEB_W;
+      if (hc < lit_to) {
+        uint32_t addr = (((row + (uint32_t)hc) & 0x1fff) << 3) | sl;
+        if (addr & 0x8000) addr -= wrap;
+        const uint32_t *src = pix[ram[addr & 0x7fff]];
+        if (whole && w == 8) { memcpy(r0 + x, src, 32); memcpy(r1 + x, src, 32); }
+        else if (whole) { memcpy(r0 + x, src, 64); memcpy(r1 + x, src, 64); }
+        else for (int i = 0; i < w; i++) { if (x + i >= 0 && x + i < BEEB_W) r0[x + i] = r1[x + i] = src[i]; }
+      } else if (whole && w == 8) { memset(r0 + x, 0, 32); memset(r1 + x, 0, 32); }
+      else if (whole) { memset(r0 + x, 0, 64); memset(r1 + x, 0, 64); }
+      else for (int i = 0; i < w; i++) { if (x + i >= 0 && x + i < BEEB_W) r0[x + i] = r1[x + i] = 0; }
+    }
+  }
+  v->hs_time += n * units;
+  v->hc = (uint8_t)(v->hc + n);
+}
+
+/* VIDEO_PLAIN=0 in a build's flags leaves every character to char_clock, as the first builds did (for comparing). */
+#ifndef VIDEO_PLAIN
+#define VIDEO_PLAIN 1
+#endif
+
 void video_catchup(video *v, uint64_t now) {
   for (;;) {
     int clk = fast(v) ? 1 : 2;
     if (v->at + (uint64_t)clk > now) break;
+    int n = VIDEO_PLAIN ? plain(v, (now - v->at) / (uint64_t)clk) : 0;
+    if (n > 0) { span(v, n); v->at += (uint64_t)n * (uint64_t)clk; continue; }
     char_clock(v);
     v->at += (uint64_t)clk;
   }

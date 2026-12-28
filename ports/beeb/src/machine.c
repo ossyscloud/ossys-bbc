@@ -9,6 +9,7 @@
  * a whole 1 MHz cycle, as the board's clock stretching does. The video ULA, ROMSEL and the Tube are not stretched.
  * Copyright (c) 2026, the OSSys authors. BSD-3-Clause. */
 #include "beeb.h"
+#include "jit.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -121,6 +122,7 @@ void machine_page_roms(machine *m) {
   for (int p = 0; p < 0x80; p++) m->rd_page[p] = m->ram + p * 256;
   for (int p = 0x80; p < 0xc0; p++) m->rd_page[p] = m->rom_kind[m->romsel] ? m->roms[m->romsel] + (p - 0x80) * 256 : empty_page;
   for (int p = 0xc0; p < 0x100; p++) m->rd_page[p] = m->mos + (p - 0xc0) * 256;
+  jit_paged(m->romsel);
 }
 
 static int slow(uint16_t a) {
@@ -197,8 +199,9 @@ static inline uint8_t bus_read(machine *m, uint16_t a) {
 }
 
 static inline void bus_write(machine *m, uint16_t a, uint8_t v) {
-  if (a < 0x8000) { tick(m, 1); m->ram[a] = v; return; }
-  if (a < 0xc000) { tick(m, 1); if (m->rom_kind[m->romsel] == ROM_RAM) m->roms[m->romsel][a - 0x8000] = v; return; }
+  /* (A page that holds translated code is watched: jit.c.) */
+  if (a < 0x8000) { tick(m, 1); m->ram[a] = v; if (jit_watch[a >> 8]) jit_ram_written(a); return; }
+  if (a < 0xc000) { tick(m, 1); if (m->rom_kind[m->romsel] == ROM_RAM) { m->roms[m->romsel][a - 0x8000] = v; jit_slot_written(m->romsel); } return; }
   if (a >= 0xfc00 && a < 0xff00) { io_write(m, a, v); return; }
   tick(m, 1);
 }
@@ -210,8 +213,30 @@ static inline void bus_write(machine *m, uint16_t a, uint8_t v) {
 #define CPU_STEP machine_step
 #include "cpu6502_exec.h"
 
+/* For translated code (jit.c): a store at or above &8000 that is not to the I/O pages, which reaches only sideways RAM
+ * (1 if translated code went with it); and ADC and SBC in decimal mode, by the interpreter's own code. */
+static machine *the_machine;
+uint32_t machine_store_high(uint32_t a, uint32_t v) {
+  machine *m = the_machine;
+  if (a >= 0xc000 || m->rom_kind[m->romsel] != ROM_RAM) return 0;
+  m->roms[m->romsel][a - 0x8000] = (uint8_t)v;
+  jit_slot_written(m->romsel);
+  return 1;
+}
+uint32_t machine_adc(uint32_t a, uint32_t v, uint32_t p) {
+  cpu6502 t = { .a = (uint8_t)a, .p = (uint8_t)p, .variant = CPU_NMOS };
+  cpu_adc(&t, (uint8_t)v);
+  return t.a | (uint32_t)t.p << 8;
+}
+uint32_t machine_sbc(uint32_t a, uint32_t v, uint32_t p) {
+  cpu6502 t = { .a = (uint8_t)a, .p = (uint8_t)p, .variant = CPU_NMOS };
+  cpu_sbc(&t, (uint8_t)v);
+  return t.a | (uint32_t)t.p << 8;
+}
+
 void machine_init(machine *m) {
   memset(m, 0, sizeof *m);
+  the_machine = m;
   memset(empty_page, 0xff, sizeof empty_page);
   m->sysvia.m = m; m->sysvia.which = 0;
   m->uservia.m = m; m->uservia.which = 1;
@@ -239,13 +264,33 @@ void machine_power_on(machine *m) {
   psg_reset(&m->psg);
   machine_page_roms(m);
   machine_due(m);
+  jit_flush();
   m->cpu = (cpu6502){ .s = 0xfd, .p = FLAG_I | FLAG_U, .variant = CPU_NMOS, .reset = 1 };
 }
 
 void machine_break(machine *m) { m->cpu.reset = 1; }
 
 void machine_run(machine *m, uint64_t until) {
-  while (m->now < until && m->test_exit < 0) machine_step(&m->cpu);
+  cpu6502 *c = &m->cpu;
+  if (!jit_on) while (m->now < until && m->test_exit < 0) machine_step(c);
+  /* With the translator: an instruction that has a translation is run by its block, for as far as the block gets
+   * (jit.c says when that is exact), given that no interrupt is wanted and none could be taken; any other is the
+   * interpreter's, counted so that code run often is translated. */
+  else while (m->now < until && m->test_exit < 0) {
+    if (jit_pending) jit_reap();
+    if (!(c->reset | c->jammed | c->ip_now | c->nmi_edge) && ((c->p & FLAG_I) || !(via_irq(&m->sysvia) || via_irq(&m->uservia)))) {
+      uint32_t *page = jit_map[c->pc >> 8], e = page ? page[c->pc & 0xff] : 0;
+      if (e & JIT_HERE) {
+        uint64_t limit = m->due < until ? m->due : until;
+        if (limit > m->now + JIT_MOST) {
+          uint64_t left = limit - m->now;
+          jit_budget = left > 0x7fffffff ? 0x7fffffff : (int32_t)left;
+          if (((int (*)(int))(uintptr_t)JIT_FN(e))((int)JIT_AT(e))) continue;
+        }
+      } else if (e != JIT_NEVER) jit_cold(m, c->pc);
+    }
+    machine_step(c);
+  }
   video_catchup(&m->vid, m->now);
   psg_catchup(&m->psg, m->now);
   machine_due(m);

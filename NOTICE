@@ -2,8 +2,8 @@ ossys-bbc: which files are under which licence
 
 Everything here is OSSys's own work, under OSSys's BSD 3-Clause licence
 (LICENSE, and below): the program's sources (ports/beeb/src), the recipe
-(ports/beeb/build.sh), the tools (ports/beeb/tools), the test ROM
-(ports/beeb/roms/testrom.s), the manifest, the application
+(ports/beeb/build.sh), the tools (ports/beeb/tools), the test ROM and the
+measuring ROM (ports/beeb/roms/testrom.s, bench.s), the manifest, the application
 (apps/Utilities/!BBCMicro, its sprites drawn for it), the tests,
 component.json, this NOTICE and README.md. The emulator was written from the
 chips' data sheets and Acorn's published descriptions of the machine; GPL

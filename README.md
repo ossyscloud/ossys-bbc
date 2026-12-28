@@ -111,6 +111,41 @@ every five seconds and when its window goes out of sight; after a suspended
 session the Filer starts it again with the same arguments and it carries on
 from there. It removes that state when it ends of itself.
 
+## The translator
+
+`beeb` turns the 6502 code a machine runs most into WebAssembly while it runs
+(`ports/beeb/src/jit.c`; in OSSys only, where a program may load code into
+itself). A block is up to 48 instructions in a row, one function that can be
+entered at any of them; before each instruction it checks that the
+instruction ends before the machine's next event, and otherwise hands back to
+the interpreter, so translated code never runs across a timer, an interrupt
+or a line of the picture and the machine is exact to the cycle either way.
+Instructions that touch the I/O pages or the interrupt flag are always the
+interpreter's. Pages of RAM that hold translated code are watched: a store
+into an instruction drops its blocks, so code that changes itself runs what
+it wrote. At most 2,048 blocks or 4 MiB of code are kept.
+
+Configure ▸ BBC Micro's "Translate 6502 code as it runs" turns it off, as do
+`beeb -opt translate=off` and `BEEB_TRANSLATE=0` in the environment.
+
+The picture is drawn in runs: where the CRTC only counts along a line, the
+line's characters are drawn together from a table of each byte's pixels;
+teletext, and any character where something happens (a sync pulse, the
+cursor, a line's end), go a character clock at a time as before.
+
+Measured on 28 Dec 2026 with no window, as fast as it will go, on a
+processor-bound workload of our own: 77 emulated MHz before either change,
+150 with the picture's runs, 342 with the translator as well (Chromium; 72,
+142 and 288 in Firefox; 77, 156 and 335 on Node). A machine at its real
+2 MHz therefore takes about 0.6% of one processor for its emulation, where
+it took 2.6%.
+
+`node ports/beeb/tools/bench.ts` measures it on Node (`roms/bench.s`, a ROM
+of our own with four workloads: processor-bound, screen-filling, code that
+changes itself, and the picture's registers changed at random);
+`beeb -nowindow -test -bench -mos <rom>` prints the speed of one run and
+what the translator did, and `-dump` the state it ended in.
+
 ## How it plugs in
 
 As every personality from a component: `ports/beeb/build.sh` builds
@@ -143,7 +178,11 @@ the keyboard, counts both VIAs' timer interrupts and drives the 8271 by NMI on
 a disc the test makes, reporting through a debug port only `beeb -test` has,
 its frames compared by their hashes; the sound chip's pitch and level, from
 a ROM of the test's own; a state saved and carried on from exactly, and the
-resume; the ROMs-needed page; the manifest.
+resume; the ROMs-needed page; the manifest; the picture's runs against a
+build that draws every character by itself (`-DVIDEO_PLAIN=0`), frame by
+frame. The translator, in OSSys, against the native interpreter: what each
+prints and the state each ends in after Dormann's test run on the machine
+itself, the four workloads and the test ROM's timings.
 `beeb -script <file>` drives the machine for the tests (`src/script.c`).
 `BBC_TEST_ROMS=<dir>` (a directory outside the tree holding the user's own
 ROMs) adds MOS 1.20's boot, keyboard, clocks and VIAs, a BASIC program's
@@ -152,7 +191,8 @@ saved to and written back, the start's beep and SOUND's pitch, the links,
 and the disc filing system chosen. In OSSys (once `pnpm ports beeb` has
 built it) the sound reaches the Audio module at its pitch with no underrun.
 `tests/bbc.spec.ts` opens `!BBCMicro` on the
-desktop and checks its page; with `BBC_TEST_ROMS`, it uploads the ROMs,
+desktop and checks its page, and runs three workloads with the translator
+and without, which must end the same; with `BBC_TEST_ROMS`, it uploads the ROMs,
 types at the prompt, checks the machine's pace, boots a disc by a
 double-click, and opens Configure ▸ BBC Micro, the menu, and a disc dropped
 on a machine.
