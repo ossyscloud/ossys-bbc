@@ -1,7 +1,7 @@
 // Times beeb on the measuring ROM (roms/bench.s) in OSSys on Node: each program named, on each workload, in turn and
 // again, so that old and new are measured alternately on a machine that is doing other things.
 // Usage: node bench.ts [--programs=<label>=<file>[:<beeb's own arguments, + between>],...] [--work=0,1,2] [--reps=3]
-// With no --programs: the built beeb (.cache/ports/out/usr/bin/beeb) with the translator on and off. Prints one line a run, as
+// With no --programs: the built beeb (.cache/ports/systems/bbc/bin/beeb) with the translator on and off. Prints one line a run, as
 // beeb -bench does, and at the end each program's best figure for each workload, in millions of cycles a second.
 // Plain Node, with the base's test kit (the whole stack) as the component's tests have it.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -12,7 +12,7 @@ import { bootStack, root, shutDown } from "@ossys/test-kit";
 import { assemble, image } from "./asm6502.ts";
 
 const arg = (name: string, fallback: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
-const built = new URL(".cache/ports/out/usr/bin/beeb", root).pathname;
+const built = new URL(".cache/ports/systems/bbc/bin/beeb", root).pathname;
 const programs = arg("programs", `translated=${built},interpreted=${built}:-opt+translate=0`).split(",").map((p) => {
   const at = p.indexOf("="), [file, args] = p.slice(at + 1).split(":");
   return { label: p.slice(0, at), file: file!, args: (args ?? "").split("+").filter(Boolean).join(" ") };

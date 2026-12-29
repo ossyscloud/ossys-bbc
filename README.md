@@ -7,7 +7,8 @@ with sixteen paged ROM slots, both 6522 VIAs, the keyboard matrix, the 6845
 CRTC and video ULA drawn as the beam goes, and the SAA5050's teletext with its
 character rounding.
 
-Optional: an image built without it simply has no BBC Micro. It builds on the
+Optional: an image built without it simply has no BBC Micro. It is for the
+members of the group `bbc` ("How it plugs in", below). It builds on the
 base and names nothing of it but the C bindings (`packages/c`).
 
 ## What is built (26 Dec 2026)
@@ -149,10 +150,21 @@ what the translator did, and `-dump` the state it ended in.
 ## How it plugs in
 
 As every personality from a component: `ports/beeb/build.sh` builds
-`/usr/bin/beeb` with `ossys-cc`, marks it as the program of the personality
-`bbc` (the WebAssembly custom section `ossys.confine`) and installs
-`ports/beeb/personality.json` as `/usr/lib/personalities/bbc.json`. The
-manifest is of kind `confined`: it says how `beeb` is held if the user chooses
+`/usr/systems/bbc/bin/beeb` with `ossys-cc`, marks it as the program of the
+personality `bbc` (the WebAssembly custom section `ossys.confine`) and installs
+`ports/beeb/personality.json` as `/usr/lib/personalities/bbc.json`.
+
+All of it but the manifest is the group `bbc`'s, for its members alone
+(`component.json`'s `image-groups`, since OSSys 1.5.2; before that it was
+everyone's, and the program was `/usr/bin/beeb`): `/usr/systems/bbc` and the
+application `!BBCMicro`. For a user outside the group they are not there,
+Configure lists neither the personality, its confinement nor its section, and
+opening a disc image says "BBC Micro programs are for members of the group
+bbc". A site gives a user the BBC Micro by making the group and putting them in
+it. `/usr/systems/bbc/bin` is on no search path, so `beeb` below is typed by
+its whole path in the Terminal.
+
+The manifest is of kind `confined`: it says how `beeb` is held if the user chooses
 to confine BBC Micro programs (Configure ▸ System, off by default, ADR 0138).
 Unconfined, as it is by default, `beeb` reaches what OSSys's own programs reach.
 Confined, its `reach` gives it the Wimp, the Audio module, file locks and its
@@ -164,7 +176,7 @@ program's), `/home/!Boot/Resources/emulators/BBC` read-only and
 are marked so), the start `/apps/Utilities/!BBCMicro/!Boot` (its sprites) and
 the extensions drawn with its own sprites (`bbc_file_ssd`, `bbc_file_dsd`),
 and `configure` names its Configure section, installed in
-`/usr/lib/personalities/bbc`.
+`/usr/systems/bbc/configure`.
 
 ## Tests
 
@@ -178,7 +190,8 @@ the keyboard, counts both VIAs' timer interrupts and drives the 8271 by NMI on
 a disc the test makes, reporting through a debug port only `beeb -test` has,
 its frames compared by their hashes; the sound chip's pitch and level, from
 a ROM of the test's own; a state saved and carried on from exactly, and the
-resume; the ROMs-needed page; the manifest; the picture's runs against a
+resume; the ROMs-needed page; the manifest; what a member of the group and
+someone outside it find in the image; the picture's runs against a
 build that draws every character by itself (`-DVIDEO_PLAIN=0`), frame by
 frame. The translator, in OSSys, against the native interpreter: what each
 prints and the state each ends in after Dormann's test run on the machine

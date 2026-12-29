@@ -6,9 +6,9 @@
 // page, and the manifest. With the user's own ROMs in a directory named by BBC_TEST_ROMS (never in the tree; any names),
 // MOS 1.20 boots to BASIC, the keyboard, the clocks and the VIAs are tried through it, a BASIC program's picture is
 // compared by its hash, and each Acorn DFS (and CUC DOS) found there boots, lists, saves to and writes back a disc.
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -439,13 +439,13 @@ describe.skipIf(!mosBasic)("discs, with the owner's disc filing systems", { time
 // In OSSys (the whole stack in Node), beeb built with ossys-cc (pnpm ports beeb): its sound reaches the Audio module
 // through /dev/dsp, at its pitch, paced by the device, with no underrun. Skipped until the port is built (BEEB_WASM=<file>
 // tries another build of it).
-const wasmBeeb = process.env.BEEB_WASM ? new URL(`file://${process.env.BEEB_WASM}`) : new URL("usr/bin/beeb", out), bash = new URL("bin/bash", out);
+const wasmBeeb = process.env.BEEB_WASM ? new URL(`file://${process.env.BEEB_WASM}`) : new URL(".cache/ports/systems/bbc/bin/beeb", root), bash = new URL("bin/bash", out);
 // The translator exists only in the program built for OSSys, so it is tried there, against the interpreter built for
 // this machine: what each prints and the state each ends in (registers, cycles, instructions, a hash of the RAM).
 describe.skipIf(!existsSync(wasmBeeb) || !haveGcc)("the translator, in OSSys", { timeout: 300_000 }, () => {
   it("ends exactly where the interpreter does: the 6502 suite on the machine, work of our own, code that changes itself, the picture; and the test ROM's timings", async () => {
     const dormann = join(cputests, "6502_functional_test.bin");
-    const files: Record<string, URL> = { "usr/lib/personalities/bbc.json": new URL(`file://${join(here, "personality.json")}`), "usr/bin/beeb": wasmBeeb,
+    const files: Record<string, URL> = { "usr/lib/personalities/bbc.json": new URL(`file://${join(here, "personality.json")}`), "usr/systems/bbc/bin/beeb": wasmBeeb,
       "home/testrom.bin": new URL(`file://${testrom}`) };
     for (const w of WORKS) files[`home/bench${w}.rom`] = new URL(`file://${join(romdir, `bench${w}.rom`)}`);
     if (existsSync(dormann)) files["home/dormann.bin"] = new URL(`file://${dormann}`);
@@ -459,17 +459,17 @@ describe.skipIf(!existsSync(wasmBeeb) || !haveGcc)("the translator, in OSSys", {
       for (const [args, file] of cases) {
         const native = run([...args, file === "dormann.bin" ? dormann : file === "testrom.bin" ? testrom : join(romdir, file)], 120_000);
         expect(native.stdout).toMatch(/(^|\n)state pc /);
-        const translated = await s.run(`/usr/bin/beeb -nowindow ${args.join(" ")} /home/${file}`, 120_000);
+        const translated = await s.run(`/usr/systems/bbc/bin/beeb -nowindow ${args.join(" ")} /home/${file}`, 120_000);
         expect(translated, file).toBe(native.stdout);
         if (file === "testrom.bin") expect(translated).toContain("\nT1=10 T2=01\n");
         if (file === "dormann.bin") expect(translated).toMatch(/^state pc 3469 /);
       }
       // It was the translator that ran them, and it dropped blocks when code changed; the setting turns it off.
-      const on = await s.run("/usr/bin/beeb -nowindow -test -bench -mos /home/bench2.rom", 120_000);
+      const on = await s.run("/usr/systems/bbc/bin/beeb -nowindow -test -bench -mos /home/bench2.rom", 120_000);
       const did = /translator (\d+) blocks of \d+ instructions in \d+ bytes, \d+ live in \d+ bytes, (\d+) dropped/.exec(on);
       expect(Number(did?.[1]), on).toBeGreaterThan(5);
       expect(Number(did?.[2])).toBeGreaterThan(0);
-      const off = await s.run("/usr/bin/beeb -nowindow -test -bench -dump -opt translate=off -mos /home/bench2.rom", 120_000);
+      const off = await s.run("/usr/systems/bbc/bin/beeb -nowindow -test -bench -dump -opt translate=off -mos /home/bench2.rom", 120_000);
       expect(off).toContain("translator off\n");
       expect(off.split("\n").filter((l) => !/^(bench|translator) /.test(l)).join("\n")).toBe(run(["-test", "-dump", "-mos", join(romdir, "bench2.rom")]).stdout);
     } finally {
@@ -485,9 +485,9 @@ describe.skipIf(!existsSync(wasmBeeb) || !existsSync(bash) || !haveGcc)("sound i
     const dir = mkdtempSync(join(tmpdir(), "beeb-a-"));
     try {
       copyFileSync(tonerom, join(dir, "tone.rom"));
-      writeFileSync(join(dir, "tone.sh"), "/usr/bin/beeb -mos /home/tone.rom -sound -frames 100\necho status $?\n");
+      writeFileSync(join(dir, "tone.sh"), "/usr/systems/bbc/bin/beeb -mos /home/tone.rom -sound -frames 100\necho status $?\n");
       s = await bootStack({
-        "usr/lib/personalities/bbc.json": new URL(`file://${join(here, "personality.json")}`), "usr/bin/beeb": wasmBeeb,
+        "usr/lib/personalities/bbc.json": new URL(`file://${join(here, "personality.json")}`), "usr/systems/bbc/bin/beeb": wasmBeeb,
         "bin/bash": bash, "bin/sh": new URL("sh", bash), "home/tone.rom": new URL(`file://${join(dir, "tone.rom")}`), "home/tone.sh": new URL(`file://${join(dir, "tone.sh")}`),
       }, {}, { audio });
       audio.run(1);
@@ -512,18 +512,39 @@ describe.skipIf(!existsSync(wasmBeeb) || !existsSync(bash) || !haveGcc)("sound i
 });
 
 describe("the manifest", () => {
-  it("is a confinable personality's, everyone's, starting beeb", () => {
+  it("is a confinable personality's, the group bbc's, starting beeb", () => {
     const m = parseManifest(readFileSync(join(here, "personality.json"), "utf8"), "bbc.json");
     if (typeof m === "string") throw new Error(m);
     expect(m.kind).toBe("confined");
-    expect(m.program).toBe("/usr/bin/beeb");
-    expect(m.group).toBeUndefined();
+    expect(m.program).toBe("/usr/systems/bbc/bin/beeb");
+    expect(m.group).toBe("bbc");
     expect(m.reach?.network).toBe(false);
     expect(m.reach?.files?.["/home/!Boot/Resources/emulators/BBC"]).toBe("ro");
     // Disc images, by their extension in any case, started as beeb -boot <image>.
     expect(m.recognise?.some((r) => matches(r, "/home/Elite.SSD", new Uint8Array(0)))).toBe(true);
     expect(m.recognise?.some((r) => matches(r, "/home/two.dsd", new Uint8Array(0)))).toBe(true);
     expect(m.recognise?.some((r) => matches(r, "/home/disc.adf", new Uint8Array(0)))).toBe(false);
+  });
+});
+
+// The image as built, by the `ossys` command, whose user is in every group the image's access map names, or in none where
+// no map is beside it. Skipped without an image built with the component.
+const access = fileURLToPath(new URL(".cache/img-access.json", root));
+describe.skipIf(!existsSync(access) || !readFileSync(access, "utf8").includes('"bbc"'))("in the image", { timeout: 180_000 }, () => {
+  it("is there for a member of the group bbc, and not for anyone else", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "beeb-g-"));
+    const main = fileURLToPath(new URL("packages/cli/src/main.ts", root));
+    const as = (img: string) => new Promise<string>((done) => execFile("node", [main, "run", "--no-cache", "--image", img, "--mount", `${dir}:/tmp/d`, "/bin/bash", "-c",
+      'ls -d /apps/Utilities/!BBCMicro /usr/systems/bbc/bin/beeb /usr/systems/bbc/configure/Configure.json /usr/bin/beeb /usr/lib/personalities/bbc 2>/dev/null; /tmp/d/a.ssd | head -n 1'],
+    { timeout: 170_000 }, (_, stdout, stderr) => done(stdout + stderr)));
+    try {
+      writeFileSync(join(dir, "a.ssd"), ssd({ files: [] }), { mode: 0o755 });
+      symlinkSync(fileURLToPath(new URL(".cache/img", root)), join(dir, "img"));
+      const [member, other] = await Promise.all([as(fileURLToPath(new URL(".cache/img", root))), as(join(dir, "img"))]);
+      expect(member).toMatch(/^\/apps\/Utilities\/!BBCMicro\n\/usr\/systems\/bbc\/bin\/beeb\n\/usr\/systems\/bbc\/configure\/Configure\.json\n/);
+      expect(member).not.toMatch(/members of the group|\/usr\/bin\/beeb|\/usr\/lib\/personalities/);
+      expect(other).toBe("/tmp/d/a.ssd: BBC Micro programs are for members of the group bbc\n");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
 

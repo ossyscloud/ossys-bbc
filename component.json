@@ -13,6 +13,18 @@
   ],
   "bundles": [],
   "iconsets": [],
+  "image-groups": {
+    "usr/systems/bbc": {
+      "group": "bbc",
+      "from": "systems/bbc",
+      "mode": "0750"
+    },
+    "apps/Utilities/!BBCMicro": {
+      "group": "bbc",
+      "from": "systems/bbc-apps/Utilities/!BBCMicro",
+      "mode": "0750"
+    }
+  },
   "tests": [
     "tests/bbc.test.ts",
     "tests/bbc.spec.ts"

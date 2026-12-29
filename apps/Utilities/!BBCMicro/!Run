@@ -3,4 +3,4 @@
 # /home/!Boot are made first (a beeb the user has confined may only read the ROMs folder, and may write in its Choices folder
 # but not make it), then beeb takes over.
 mkdir -p "/home/!Boot/Resources/emulators/BBC/ROMs" "/home/!Boot/Choices/emulators/BBC" 2>/dev/null
-exec /usr/bin/beeb -noboot
+exec /usr/systems/bbc/bin/beeb -noboot

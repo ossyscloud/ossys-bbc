@@ -23,7 +23,7 @@ const lit = (canvas: Locator, col: number, row: number) => canvas.evaluate((c, a
 async function onDesktop(page: Page): Promise<Locator> {
   await boot(page);
   const term = await openTerminal(page);
-  const probe = await sh(page, term, "test -x /usr/bin/beeb && echo beeb-yes || echo beeb-no");
+  const probe = await sh(page, term, "test -x /usr/systems/bbc/bin/beeb && echo beeb-yes || echo beeb-no");
   test.skip(!/beeb-yes\s*$/.test(probe), "the BBC Micro personality is not in this image");
   return term;
 }
@@ -63,11 +63,11 @@ test("the translator ends exactly where the interpreter does: work of our own, c
     const rom = `/home/bench${work}.rom`;
     await sh(page, term, `{ echo ${b64(0xc000, end)} | base64 -d; head -c ${0xfffa - end} /dev/zero | tr '\\000' '\\377'; echo ${b64(0xfffa, 0x10000)} | base64 -d; } > ${rom}`, 60_000);
     // (What it printed as one sum, then the state it ended in.)
-    const ran = async (how: string) => (await sh(page, term, `beeb -nowindow -test -dump ${how} -mos ${rom} > /tmp/o; md5sum < /tmp/o; grep -c . /tmp/o; tail -n 1 /tmp/o`, 120_000)).replace(/\s+/g, " ");
+    const ran = async (how: string) => (await sh(page, term, `/usr/systems/bbc/bin/beeb -nowindow -test -dump ${how} -mos ${rom} > /tmp/o; md5sum < /tmp/o; grep -c . /tmp/o; tail -n 1 /tmp/o`, 120_000)).replace(/\s+/g, " ");
     const translated = await ran(""), interpreted = await ran("-opt translate=off");
     expect(translated).toMatch(/ state pc [0-9a-f]{4} a .* cycles \d+ instructions \d+ ram [0-9a-f]{16}/);
     expect(translated, `work ${work}`).toBe(interpreted);
-    expect(await sh(page, term, `beeb -nowindow -test -bench -mos ${rom} | grep -c '^translator [1-9][0-9]* blocks'`, 120_000)).toMatch(/^1\s*$/);
+    expect(await sh(page, term, `/usr/systems/bbc/bin/beeb -nowindow -test -bench -mos ${rom} | grep -c '^translator [1-9][0-9]* blocks'`, 120_000)).toMatch(/^1\s*$/);
   }
 });
 
