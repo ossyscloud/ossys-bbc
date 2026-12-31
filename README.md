@@ -168,10 +168,10 @@ The manifest is of kind `confined`: it says how `beeb` is held if the user choos
 to confine BBC Micro programs (Configure ▸ System, off by default, ADR 0138).
 Unconfined, as it is by default, `beeb` reaches what OSSys's own programs reach.
 Confined, its `reach` gives it the Wimp, the Audio module, file locks and its
-process, no network, `/home` read-write (its `!Boot` read-only, as every confined
-program's), `/home/!Boot/Resources/emulators/BBC` read-only and
-`/home/!Boot/Choices/emulators/BBC` read-write, `/tmp`, `/apps` and
-`/host/dropped`. It recognises `.ssd` and `.dsd` files, started as
+process, no network, `/home/BBC`, `/home/!Boot/Choices/emulators/BBC` and `/tmp/beeb`
+read-write, `/home/!Boot/Resources/emulators/BBC` and the ROMs folder Configure
+names read-only, and the discs it is lent as they are opened, dropped or chosen
+(the base's ADR 0193). It recognises `.ssd` and `.dsd` files, started as
 `beeb -boot <image>`. Its `desktop` gives the label "BBC Micro" (its windows
 are marked so), the start `/apps/Utilities/!BBCMicro/!Boot` (its sprites) and
 the extensions drawn with its own sprites (`bbc_file_ssd`, `bbc_file_dsd`),

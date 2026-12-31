@@ -53,7 +53,12 @@ int state_save(const machine *m, const char *path) {
   return 0;
 }
 
+/* The last disc a state named that could not be read, "" if none (one the user must put in again: a confined beeb is lent
+ * a disc only as it is opened, dropped or chosen). */
+char state_missing[512];
+
 int state_load(machine *m, const char *path) {
+  state_missing[0] = 0;
   FILE *f = fopen(path, "rb");
   if (!f) return -1;
   header h;
@@ -78,7 +83,7 @@ int state_load(machine *m, const char *path) {
     d[u].path[sizeof d[u].path - 1] = 0;
     if (!d[u].loaded) { if (drives[u].loaded) disc_eject(u); continue; }
     if (drives[u].loaded && !strcmp(drives[u].path, d[u].path)) { drives[u].protect = d[u].protect; continue; }
-    if (disc_insert(u, d[u].path, d[u].protect)) drives[u].loaded = 0;
+    if (disc_insert(u, d[u].path, d[u].protect)) { drives[u].loaded = 0; memcpy(state_missing, d[u].path, sizeof state_missing); }
   }
   machine_due(m);
   return 0;

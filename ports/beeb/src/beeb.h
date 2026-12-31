@@ -274,6 +274,7 @@ extern front_t front;
 void front_hold(machine *m, int key, int frames);   /* a BBC key held down for so many frames */
 void front_tick(machine *m);
 void front_title(void);
+void front_loaded(const char *said);
 int disc_forget(const char *copy);   /* a copy kept apart removed (and any drive using it given the original again) */
 const char *option(const char *name);  /* a setting: personalities.bbc.<name>, or -opt name=value (the tests) */
 void menu_show(machine *m);
@@ -284,6 +285,7 @@ void front_chosen(machine *m, const char *paths, int count);
 /* ---- save states (state.c) ---- */
 int state_save(const machine *m, const char *path);
 int state_load(machine *m, const char *path);
+extern char state_missing[512];      /* the disc the last state loaded named that could not be read, or "" */
 int instance_claim(const char *dir, int argc, char **argv);   /* 1 if a state was left by this instance */
 const char *instance_state(void);
 void instance_end(void);

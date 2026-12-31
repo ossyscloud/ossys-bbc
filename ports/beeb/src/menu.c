@@ -80,6 +80,13 @@ static const struct { const char *name; uint8_t key; } SENT[] = { { "Ctrl-N", 0x
 
 static const char *leaf(const char *path) { const char *s = strrchr(path, '/'); return s ? s + 1 : path; }
 
+/* A state loaded: `said`, or the disc it names that is not there for this machine. */
+void front_loaded(const char *said) {
+  char msg[160];
+  if (state_missing[0]) { snprintf(msg, sizeof msg, "put %.80s in again: it could not be read", leaf(state_missing)); note(msg); }
+  else if (said) note(said);
+}
+
 static void state_path(char *out, size_t size) {
   /* One state for each disc in drive 0 (by its name), or for the machine with none. */
   char name[128];
@@ -281,7 +288,7 @@ void menu_chosen(machine *m, int index, const char *text) {
   case A_LOAD_STATE:
     state_path(path, sizeof path);
     keys_release_all(m);
-    note(state_load(m, path) == 0 ? "state loaded" : "the state could not be loaded");
+    if (state_load(m, path) == 0) front_loaded("state loaded"); else note("the state could not be loaded");
     break;
   case A_MUTE: front.muted = !front.muted; front_title(); break;
   case A_SHOT: screenshot(m); break;

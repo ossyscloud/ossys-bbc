@@ -5,9 +5,10 @@
  * sector past it is written.
  *
  * Writes (the owner's decision 5, 26 Dec 2026): DISC_WRITES below says where they go. Written through, they reach the
- * image itself when its folder may be written (beeb's reach: /home, /tmp): two seconds of the machine's time after the
+ * image itself when it may be written: two seconds of the machine's time after the
  * last write, at an eject and at the end, a new file is written beside it, synced, and renamed over it, so that the
- * image is never half written. An image that may not be written (in /apps, on a read-only volume) keeps its changes
+ * image is never half written (where no file can be made beside it, as where a confined beeb was lent the image alone, it is
+ * written in place). An image that may not be written (in /apps, on a read-only volume) keeps its changes
  * apart, in a copy in discs_apart_dir named by the SHA-1 of the original, which is read in its place whenever the same
  * original is put in again. A drive marked write-protected refuses writes, as a real one does with the notch covered.
  * Copyright (c) 2026, the OSSys authors. BSD-3-Clause. */
@@ -48,26 +49,35 @@ static int mkdirs(const char *dir) {
   return mkdir(p, 0777) == 0 || errno == EEXIST ? 0 : -1;
 }
 
-/* Whether a new file may be made beside path and renamed over it. */
-static int can_replace(const char *path) {
+/* Whether path may be written: by a new file made beside it and renamed over it, or, where its folder may not be
+ * written (a confined machine is lent alone a disc dropped on its window or chosen in its menu), in place. */
+static int can_write(const char *path) {
   char dir[512];
   snprintf(dir, sizeof dir, "%s", path);
   char *slash = strrchr(dir, '/');
   if (slash == dir) dir[1] = 0; else if (slash) *slash = 0; else snprintf(dir, sizeof dir, ".");
-  return access(path, W_OK) == 0 && access(dir, W_OK) == 0;
+  /* (The folder of a file lent alone is read-only, though the file is not: elsewhere the two go together.) */
+  if (access(path, W_OK) != 0 || (access(dir, W_OK) != 0 && errno != EROFS)) return 0;
+  int fd = open(path, O_WRONLY);
+  if (fd >= 0) close(fd);
+  return fd >= 0;
 }
 
 static int write_file(const char *path, const uint8_t *data, size_t n) {
   char tmp[600];
   snprintf(tmp, sizeof tmp, "%s.%d.new", path, (int)getpid());
   int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  /* (No new file can be made there, and not for want of room: in place. An image only ever grows.) */
+  int place = fd < 0 && errno != ENOSPC && errno != EDQUOT;
+  if (place) fd = open(path, O_WRONLY);
   if (fd < 0) return -1;
   size_t done = 0;
   while (done < n) {
     ssize_t w = write(fd, data + done, n - done);
-    if (w <= 0) { close(fd); unlink(tmp); return -1; }
+    if (w <= 0) { close(fd); if (!place) unlink(tmp); return -1; }
     done += (size_t)w;
   }
+  if (place) return fsync(fd) != 0 || close(fd) != 0 ? -1 : 0;
   if (fsync(fd) != 0 || close(fd) != 0 || rename(tmp, path) != 0) { unlink(tmp); return -1; }
   return 0;
 }
@@ -84,7 +94,7 @@ int disc_insert(int unit, const char *path, int protect) {
   d->dsd = dsd; d->size = n; d->protect = protect; d->dirty = 0; d->loaded = 1;
   snprintf(d->path, sizeof d->path, "%s", path);
   d->target[0] = 0;
-  if (DISC_WRITES == WRITES_THROUGH && can_replace(path)) snprintf(d->target, sizeof d->target, "%s", path);
+  if (DISC_WRITES == WRITES_THROUGH && can_write(path)) snprintf(d->target, sizeof d->target, "%s", path);
   else if (DISC_WRITES != WRITES_DISCARDED) {
     uint8_t h[20];
     sha1(d->img, n, h);

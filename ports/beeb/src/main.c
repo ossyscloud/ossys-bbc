@@ -403,6 +403,7 @@ int main(int argc, char **argv) {
   size_t typed = 0;
   int was_stopped = 0;
   front_title();
+  if (resumed) front_loaded(NULL);
   bench_from = now_us();
   for (long f = 0; frames < 0 || f < frames; f++) {
     if (windowed) {

@@ -519,7 +519,9 @@ describe("the manifest", () => {
     expect(m.program).toBe("/usr/systems/bbc/bin/beeb");
     expect(m.group).toBe("bbc");
     expect(m.reach?.network).toBe(false);
-    expect(m.reach?.files?.["/home/!Boot/Resources/emulators/BBC"]).toBe("ro");
+    // (Its own folders, and the ROMs folder the user chose; nothing else of /home, nor /tmp: the base's ADR 0193.)
+    expect(m.reach?.files).toEqual({ "/home/BBC": "rw", "/home/!Boot/Choices/emulators/BBC": "rw", "/home/!Boot/Resources/emulators/BBC": "ro", "/tmp/beeb": "rw" });
+    expect(m.reach?.settings).toEqual({ "personalities.bbc.roms": "ro" });
     // Disc images, by their extension in any case, started as beeb -boot <image>.
     expect(m.recognise?.some((r) => matches(r, "/home/Elite.SSD", new Uint8Array(0)))).toBe(true);
     expect(m.recognise?.some((r) => matches(r, "/home/two.dsd", new Uint8Array(0)))).toBe(true);
@@ -534,8 +536,8 @@ describe.skipIf(!existsSync(access) || !readFileSync(access, "utf8").includes('"
   it("is there for a member of the group bbc, and not for anyone else", async () => {
     const dir = mkdtempSync(join(tmpdir(), "beeb-g-"));
     const main = fileURLToPath(new URL("packages/cli/src/main.ts", root));
-    const as = (img: string) => new Promise<string>((done) => execFile("node", [main, "run", "--no-cache", "--image", img, "--mount", `${dir}:/tmp/d`, "/bin/bash", "-c",
-      'ls -d /apps/Utilities/!BBCMicro /usr/systems/bbc/bin/beeb /usr/systems/bbc/configure/Configure.json /usr/bin/beeb /usr/lib/personalities/bbc 2>/dev/null; /tmp/d/a.ssd | head -n 1'],
+    const as = (img: string, confined?: string) => new Promise<string>((done) => execFile("node", [main, "run", "--no-cache", "--image", img, ...(confined ? ["--option", "personalities.confined=bbc"] : []), "--mount", `${dir}:/tmp/d`, "/bin/bash", "-c",
+      confined ?? 'ls -d /apps/Utilities/!BBCMicro /usr/systems/bbc/bin/beeb /usr/systems/bbc/configure/Configure.json /usr/bin/beeb /usr/lib/personalities/bbc 2>/dev/null; /tmp/d/a.ssd | head -n 1'],
     { timeout: 170_000 }, (_, stdout, stderr) => done(stdout + stderr)));
     try {
       writeFileSync(join(dir, "a.ssd"), ssd({ files: [] }), { mode: 0o755 });
@@ -544,6 +546,13 @@ describe.skipIf(!existsSync(access) || !readFileSync(access, "utf8").includes('"
       expect(member).toMatch(/^\/apps\/Utilities\/!BBCMicro\n\/usr\/systems\/bbc\/bin\/beeb\n\/usr\/systems\/bbc\/configure\/Configure\.json\n/);
       expect(member).not.toMatch(/members of the group|\/usr\/bin\/beeb|\/usr\/lib\/personalities/);
       expect(other).toBe("/tmp/d/a.ssd: BBC Micro programs are for members of the group bbc\n");
+      // Confined (the base's ADR 0193): a disc lent alone, as one dropped on a machine is, is written in place; what was not lent is not there.
+      writeFileSync(join(dir, "t.ssd"), testDisc());
+      copyFileSync(testrom, join(dir, "test.rom"));
+      const beeb = "/usr/systems/bbc/bin/beeb -nowindow -test -mos /tmp/d/test.rom -hold 41 /tmp/d/t.ssd 2>&1";
+      const held = await as(fileURLToPath(new URL(".cache/img", root)), `OSSYS_LEND=/tmp/d/test.rom ${beeb} | grep -c 't.ssd: No such file'; OSSYS_LEND=/tmp/d/test.rom:/tmp/d/t.ssd ${beeb} >/dev/null; ls /tmp/d`);
+      expect(held).toBe("1\na.ssd\nimg\nt.ssd\ntest.rom\n");
+      expect([...readFileSync(join(dir, "t.ssd")).subarray(11 * 256, 12 * 256)]).toEqual([...Array(256).keys()]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
